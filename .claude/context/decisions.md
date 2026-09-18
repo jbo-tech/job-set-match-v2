@@ -235,3 +235,22 @@ Décisions techniques et leur contexte. Ajoutés via `/retro`.
 **Context** : l'audit suspectait un fallback « inutile » qui perdrait le contenu sur les pages derrière login. La lecture du pipeline a infirmé la conséquence.
 **Alternatives considered** : ne flagger `needsFetch` que sur contenu vide (rejeté : sans effet, le backend fetche déjà sous 200 chars).
 **Date** : 2026-06-18
+
+### Journal de run JSONL local plutôt qu'Opik
+**Decision** : les mesures par run (durées par étape, coûts, scores, contrat verbatim) sont écrites dans `runs.jsonl` à la racine du repo (git-ignoré) par `app/utils/run_log.py`, et agrégées par `scripts/runs_report.py`. Pas de plateforme LLMOps externe.
+**Context** : la série « The Observable Job Agent » démontre la valeur des spans par étape (un span unique sur 4 sources leur a masqué 15 s de latence inutile pendant deux mois). Le besoin est réel — `token_logger` mesurait le coût par opération, aucune durée nulle part, donc « le pipeline est lent » ne se diagnostiquait pas. Mais les traces contiendraient le CV, les docs perso et les offres : aucune raison de les envoyer chez un tiers pour un outil local mono-utilisateur. Le JSONL couvre ~80 % de la valeur (quelle étape domine, quel run a coûté quoi) en ~90 lignes, sans service à maintenir.
+**Alternatives** : Opik cloud (le plus rapide, mais données personnelles sorties du poste), Opik self-hosted (garde les données, ajoute un service Docker à maintenir pour un seul utilisateur), rien (statu quo — aucune mesure).
+**Date** : 2026-08-25
+
+### LangGraph écarté — le pipeline n'a pas d'edge décidé par le modèle
+**Decision** : ne pas migrer `pipeline.py` vers LangGraph malgré l'architecture de référence des articles.
+**Context** : un agent LangGraph se justifie par l'edge conditionnel dont le modèle décide la destination. Notre pipeline est un DAG linéaire : deux `asyncio.gather`, une porte `_should_generate_letter` sur un booléen. Aucune boucle pilotée par le modèle. La seule brique agentique (`CompanyAnalyzer`, boucle tool-use) est déjà bornée à 5 itérations et fonctionne. Adopter un framework de graphe ajouterait une dépendance et un vocabulaire pour zéro capacité nouvelle.
+**Alternatives** : migrer tout le pipeline (cérémonie pure), migrer seulement `CompanyAnalyzer` (le gain d'un graphe sur une boucle `for` bornée est nul).
+**Date** : 2026-08-25
+
+### Check verbatim par couverture de mots plutôt que SequenceMatcher
+**Decision** : `app/utils/verbatim.py` mesure deux choses — `exact` (sous-chaîne normalisée présente) et `coverage` (part des mots de l'extrait présents dans la source). Pas d'alignement de séquences.
+**Context** : plusieurs prompts exigent du verbatim (`analysis.py:71,73`, `outreach.py:32`) sans que rien ne le vérifie. `exact` seul est trop binaire (une troncature honnête tombe à zéro) ; `coverage` seul est trop laxiste. Les deux ensemble distinguent « tronqué » de « inventé ». `SequenceMatcher` (leur choix) est quadratique sur une offre de 50 000 caractères pour un gain marginal. Le seuil `MIN_COVERAGE` est enregistré dans chaque rapport : deux rapports qui ne portent pas leur seuil ne sont pas comparables.
+**Alternatives** : `difflib.SequenceMatcher` avec ratio (coût), match exact seul (trop de faux positifs), juge LLM (retombe dans l'auto-évaluation qu'on cherche justement à éviter).
+**Limite assumée** : la couverture par mots ne voit pas la recomposition — une phrase assemblée à partir de trois passages réels passe, un détail faux dans une phrase recopiée passe aussi. Documenté dans la docstring et dans `docs/baseline.md`.
+**Date** : 2026-08-25

@@ -87,3 +87,27 @@ Erreurs rencontrées et comment les éviter. Ajoutés via `/retro`.
 **Cause** : raisonner sur un seul maillon (le client) en supposant le comportement de l'autre (le backend) au lieu de le vérifier.
 **Solution** : avant d'implémenter un correctif sur un flux client↔serveur, lire le traitement réel à l'autre bout. Le « problème » est parfois déjà géré ailleurs. Vérifier, ne pas supposer.
 **Date** : 2026-06-18
+
+### Un seul chronomètre pour plusieurs étapes indépendantes
+**Problème** : `token_logger` mesurait le coût par opération mais aucune durée. La seule réponse disponible à « pourquoi le pipeline est lent » était « parce qu'il prend N secondes » — vraie et inutilisable. Dans la série de référence, un span unique sur 4 sources a masqué 15 s de latence totalement inutile pendant deux versions.
+**Cause** : instrumenter le total au lieu d'instrumenter les points où le code choisit ou parallélise. Un `asyncio.gather` sans chronomètre par branche ne dit pas laquelle est le chemin critique.
+**Solution** : mettre un chronomètre là où le code prend une décision ou lance des choses en parallèle. Concrètement : `RunRecorder.stage()` par étape, `RunRecorder.timed()` par branche de `gather`, écriture en `finally` (l'étape qui a échoué est justement celle dont on veut la durée). Corollaire : **mesurer avant de poser la question**, jamais après.
+**Date** : 2026-08-25
+
+### Demander l'honnêteté dans le prompt et croire que c'est vérifié
+**Problème** : `generation.py:18` exige « Référencer UNIQUEMENT les expériences documentées dans le CV », `analysis.py:71,73` exigent du verbatim, `outreach.py:32` aussi. Aucun de ces contrats n'était vérifié nulle part. Une instruction de prompt ressemble à une garantie et n'en est pas une.
+**Cause** : confondre la consigne donnée au modèle avec la propriété obtenue. Un modèle ne peut pas promettre l'honnêteté ; il peut produire une sortie *vérifiable*.
+**Solution** : pour chaque contrat exprimé dans un prompt, se demander s'il est mécaniquement vérifiable — si oui, l'écrire en code (ici : recherche de sous-chaîne + couverture de mots, sans LLM ni humain). Règle générale : pousser un maximum de questions du côté vérifiable, traiter le reste avec méfiance explicite. Complément — et non contradiction — de l'anti-pattern « métrique auto-attribuée » : un check déterministe qu'on possède n'est ni le score du modèle ni le `status` humain.
+**Date** : 2026-08-25
+
+### Optimiser un nombre sans en surveiller un second
+**Problème** : dans la série de référence, l'optimisation du prompt a divisé la fabrication par deux **et augmenté l'hallucination de 64 %** ; les deux chiffres étaient côte à côte sur le même écran, personne n'a regardé le second pendant une semaine.
+**Cause** : un seul indicateur suivi devient un objectif ; les effets de bord se logent dans ce qu'on ne mesure pas.
+**Solution** : avant de toucher un prompt ou un seuil, nommer explicitement la métrique optimisée **et** celle qu'on s'engage à surveiller. Ici : si on touche `app/prompts/analysis.py`, surveiller le contrat verbatim d'un côté, le coût et la dispersion des scores de l'autre. Les deux sont dans `runs.jsonl`, segmentables par `prompt_version`.
+**Date** : 2026-08-25
+
+### Stamper des docs générées sur HEAD alors que l'arbre est sale
+**Problème** : `/document` stampe `generated_from_commit` avec `git rev-parse --short HEAD`. Si le lot décrit n'est pas commité, les docs décrivent du code absent de HEAD — et le `/retro` suivant les déclare périmées immédiatement, alors qu'elles viennent d'être régénérées. Le signal de fraîcheur devient un faux positif qu'on apprend à ignorer, ce qui est pire que pas de signal.
+**Cause** : le stamp mesure le commit, pas l'arbre de travail. Les deux divergent dès qu'on documente avant de committer.
+**Solution** : committer le lot **avant** `/document` quand c'est possible. Sinon, l'assumer explicitement (le noter dans `status.md`) pour que le « stale » suivant soit lu comme attendu et non comme un vrai écart. Règle générale : un indicateur de fraîcheur qu'on prend l'habitude d'ignorer ne vaut plus rien.
+**Date** : 2026-08-26

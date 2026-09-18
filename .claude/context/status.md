@@ -4,9 +4,37 @@
 Outil personnel de veille emploi : capture d'offre depuis Firefox → analyse Claude (offre + entreprise + profil) → dossier structuré dans vault Obsidian → dashboard via Obsidian Bases.
 
 ## Focus actuel
-Durcissement et distribution du plugin terminés. **Prochaine étape = test E2E manuel** (jamais lancé depuis avril) : vraie analyse plugin→backend→vault, vérifier le frontmatter `.analyse.md`, puis itérer sur `app/prompts/analysis.py` + `--refresh` pour comparer les versions de prompt.
+Instrumentation posee et docs d'orientation regenerees. **Prochaine etape = le lot de reference** : suivre `docs/baseline.md` (etapes 0 a 5), 10-15 offres reelles, puis remplir la section « Resultats ». Discipline tenue du protocole : **mesurer et documenter, ne rien corriger pendant le lot**. Premier arbitrage qui en dependra : **D9** (la porte de generation est inerte par defaut).
 
 ## Log
+
+### 2026-08-26
+- Done: **Purge du ledger + regeneration des docs d'orientation** (`/document`).
+  - Ledger : candidat `addeventlistener-passes-event-arg` purge (dormant count=1, deja canonique dans `anti-patterns.md`). 5 candidats restants.
+  - **`docs/architecture.md`** regenere (stamp `94b2644`) : diagramme enrichi (chronometrage par branche de `gather`, ecriture du journal en `finally`), point d'extension « ajouter une mesure », nouvelle section « Ce que le systeme n'est pas » (pas de sourcing, pas de graphe d'agent) — pour ne pas re-debattre ces deux non-choix.
+  - **`docs/reference.md`** regenere : section « Couche mesure » (RunRecorder + check_items), point d'entree `runs_report.py`, tableau des 3 signaux (scores auto-attribues / verbatim verifiable / `status` humain).
+  - **D8 resolu** : les 5 choix du lot plugin sont desormais traces dans `decisions.md`.
+  - **D9 (nouveau, structurant)** : la porte de generation est inerte par defaut. `score_threshold: 0.0` -> `_should_generate_letter` renvoie le `decision` que le LLM s'attribue via un seuil de 7.1 **code en dur dans le prompt** (`analysis.py:70`). Deux seuils a deux endroits qui ne se parlent pas ; lettre et outreach sont payes sur la seule auto-evaluation du modele.
+  - **Code mort confirme** : `app/prompts/context.py` (77 lignes, `CONTEXT_PROMPT`) n'est reference nulle part — absent de `app/prompts/__init__.py`, pas dans les fallbacks de `PromptLoader`. Signale, non supprime.
+  - Autres dettes listees : 7 constats `ruff` anterieurs au lot, `runs.jsonl` non borne (contrairement a `jobsetmatch.log` qui a un `RotatingFileHandler`).
+- A noter : les docs sont stampees `94b2644` alors que l'arbre porte le lot d'instrumentation **non commite** — le prochain `/retro` les signalera donc periMees tant que le commit n'est pas fait. Normal, pas un bug.
+- Next: commit du lot, puis **executer `docs/baseline.md`**.
+
+### 2026-08-25
+- Done: **Confrontation à la série « The Observable Job Agent » (Jam with AI, 3 parties) puis instrumentation.**
+  - **Confrontation** : la partie 1 (sourcing multi-sources, LangGraph, edge conditionnel) ne s'applique pas — notre entrée est une offre choisie par l'humain, choix assumé. Les parties 2 et 3 s'appliquent : rendre la sortie *vérifiable* et le run *mesurable*.
+  - **LangGraph écarté** : le pipeline est un DAG linéaire (2 `gather`, 1 porte), aucun edge dont le modèle décide la destination. La seule brique agentique (`CompanyAnalyzer`) est déjà bornée à 5 itérations.
+  - **Opik écarté au profit d'un JSONL local** : traces = CV + docs perso + offres, pas de raison de sortir du poste. Cf. décision du jour.
+  - **`app/utils/run_log.py`** (nouveau) : `RunRecorder` par run, chronomètre `fetch_fallback` / `analysis` / `pdf_capture` / `company` / `generation` / `vault_write` / `total`. Écriture garantie par `finally` (les runs en erreur sont mesurés aussi).
+  - **`app/utils/verbatim.py`** (nouveau) : check déterministe `exact` + `coverage` sur les champs que les prompts exigent verbatim (`keyPointsInJobOffer`, `keyWordsToUse`, `suggestions_cv.mots_cles`). Seuil `MIN_COVERAGE=0.8` enregistré dans chaque rapport.
+  - **`scripts/runs_report.py`** (nouveau) : agrégation — issues, latence par étape, coût, dispersion des scores, contrat verbatim, étapes best-effort. Validé sur de vraies lignes produites par le pipeline (smoke en scratchpad), pas sur du JSON écrit à la main.
+  - **`pipeline.py`** : recorder câblé, `_analyze_and_capture` chronomètre les deux branches du `gather` séparément, helpers `_score_fields` et `_verbatim_report`.
+  - **`docs/baseline.md`** (nouveau) : protocole E2E en 5 étapes + 15 cas de test + section « Résultats » à remplir.
+  - **Drift corrigé** : `CLAUDE.md` disait `cp config.example.yaml config.yaml` alors que `config.py` et `install.sh` lisent `~/.config/jobset-match/config.yaml` — ça aurait bloqué à l'étape 0. Compte de tests 158 → 174. README : structure (utils manquants + `scripts/`), section « Mesures ».
+- Tests : **174/174** (+16 : test_verbatim 7, test_run_log 6, test_pipeline +3). Lint propre sur les fichiers touchés.
+- À noter : `ruff` remonte 7 imports inutilisés **antérieurs** à ce lot (`prompt_loader.py` + 4 fichiers de tests) — non touchés.
+- Blocked: rien. Le lot n'est pas commité.
+- Next: commit, puis **exécuter `docs/baseline.md`**. Le point du protocole à ne pas sauter : noter sa propre décision (postuler / ne pas postuler) après chaque run — seul jugement humain du lot, irrécupérable a posteriori.
 
 ### 2026-06-18
 - Done: **Distribution & durcissement du plugin** (lot non commité).
