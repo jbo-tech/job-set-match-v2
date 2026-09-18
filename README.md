@@ -121,6 +121,21 @@ Puis relancer `./install.sh`.
 uv run python -m pytest
 ```
 
+### Mesures
+
+Chaque analyse ecrit une ligne JSON dans `runs.jsonl` (racine du repo, git-ignore) :
+duree par etape, cout de l'analyse seule et du run complet, version du prompt,
+dispersion des scores, respect du contrat verbatim, issue de chaque etape
+best-effort. Les runs en erreur sont enregistres aussi.
+
+```bash
+uv run python scripts/runs_report.py            # agrege runs.jsonl
+uv run python scripts/runs_report.py autre.jsonl # ou un autre journal
+```
+
+Le protocole de test grandeur nature et la baseline mesuree vivent dans
+[`docs/baseline.md`](docs/baseline.md).
+
 ## Configuration
 
 Three layers, loaded in order (later overrides earlier):
@@ -226,7 +241,13 @@ app/                          # Backend FastAPI + logique metier
     dedup.py                  # Anti-doublon URL par fenetre temporelle (30s)
     paths.py                  # Slugify (safe_slug, vault_slug) + protection path traversal
     pricing.py                # Resolution dynamique des couts tokens via pricing.json
+    prompt_version.py         # Empreinte auto d'un prompt (attribution des analyses)
+    run_log.py                # Journal de run — duree par etape, une ligne JSONL par analyse
     token_logger.py           # Log usage tokens + cout estime par appel Claude
+    verbatim.py               # Check deterministe : les extraits annonces verbatim le sont-ils
+
+scripts/
+  runs_report.py              # Agrege runs.jsonl — latence, cout, dispersion des scores, verbatim
 
 plugin/                       # Extension Firefox Manifest V3
   manifest.json               # Declaration extension (permissions, icones, scripts)
@@ -243,7 +264,9 @@ plugin/                       # Extension Firefox Manifest V3
     popup.css                 # Styles du popup
 
 tests/                        # pytest + pytest-asyncio
-config.yaml                   # Config métier unique (vault + modèles LLM + serveur)
+docs/                         # architecture.md, reference.md, baseline.md (protocole E2E)
+config.example.yaml           # Modele de config metier (le fichier actif vit dans ~/.config/jobset-match/)
+runs.jsonl                    # Journal de run (genere, git-ignore)
 pyproject.toml                # Dependances et config projet (uv/hatch)
 ```
 

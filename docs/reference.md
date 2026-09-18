@@ -3,6 +3,7 @@
 > Ce que le code fait réellement (surface publique), et les **écarts** avec
 > l'intention enregistrée (`.claude/context/decisions.md`). Carte pédagogique :
 > [architecture.md](./architecture.md). Install/usage : [README](../README.md).
+> Protocole de test réel et baseline : [baseline.md](./baseline.md).
 
 ## Drift — à arbitrer
 
@@ -11,31 +12,31 @@ par le code aujourd'hui. Liste = ta to-do d'arbitrage.
 
 | # | Type | Quoi | Où regarder | Question |
 |---|---|---|---|---|
-| D6 | Choix non tracé (mineur) | `CompanyAnalyzer` utilise `temperatures.get("analysis", 0.2)` — pas de clé `company` ; réutilise la temp d'analyse sans décision dédiée. | `app/pipeline.py:~74`, `config.yaml` (`temperatures`) | Ajouter une clé `company`, ou documenter le partage ? |
+| D6 | Choix non tracé (mineur) | `CompanyAnalyzer` utilise `temperatures.get("analysis", 0.2)` — pas de clé `company` ; réutilise la temp d'analyse sans décision dédiée. | [`app/pipeline.py:77`](../app/pipeline.py), `config.yaml` (`temperatures`) | Ajouter une clé `company`, ou documenter le partage ? |
 | D7 | Dette cosmétique | Import dupliqué : `from app.models import OutreachResult` (ligne 24) en plus du groupe ligne 19. | `app/pipeline.py:19,24` | Fusionner (sans impact fonctionnel). |
-| D8 | Choix récents **non tracés** | Lot « durcissement plugin » de cette session (voir liste ci-dessous) implémenté mais absent de `decisions.md`. | `plugin/*`, `app/middleware/auth.py` | Acter au prochain `/retro`. |
-| Dette | Test E2E jamais exécuté | `status.md` répète « Next : test E2E manuel » depuis 2026-04. Tout est couvert en unitaire (158 tests) mais aucun run réel plugin→backend→vault validé. | — | Lancer une vraie analyse, vérifier le frontmatter `.analyse.md`. |
+| **D9** | **Choix non tracé (structurant)** | La **porte de génération est inerte par défaut** : `score_threshold: 0.0` → `_should_generate_letter` ne regarde que `decision`, un booléen que le LLM s'attribue lui-même à partir d'un seuil de 7.1 **codé en dur dans le prompt**. Le seuil de config et le seuil du prompt vivent à deux endroits sans se parler. | [`app/prompts/analysis.py:70`](../app/prompts/analysis.py), `config.yaml` (`server.score_threshold`), `app/pipeline.py:347` | Le lot de référence tranchera : si `chanceRating` se tasse entre 7 et 8, la porte ne filtre rien. Remonter le seuil dans la config et le retirer du prompt ? |
+| Dette | **Test E2E jamais exécuté** | `status.md` répète « Next : test E2E manuel » depuis 2026-04. 174 tests unitaires verts, aucun run réel plugin→backend→vault validé. **Désormais outillé** : protocole + 15 cas dans [baseline.md](./baseline.md). | [`docs/baseline.md`](./baseline.md) | Dérouler le protocole, remplir la section « Résultats ». |
+| Dette | **Code mort** | `app/prompts/context.py` (77 lignes, `CONTEXT_PROMPT`) n'est **référencé nulle part** : absent de `app/prompts/__init__.py`, jamais importé, jamais chargé par `PromptLoader` (dont les fallbacks sont analysis/company/generation/outreach). | `app/prompts/context.py` | Supprimer, ou le brancher s'il avait un usage prévu ? |
+| Dette | Lint | 7 constats `ruff` **antérieurs** au lot d'instrumentation : imports inutilisés dans `prompt_loader.py:13` et 4 fichiers de tests, 1 f-string sans placeholder. | `uv run ruff check app/ scripts/ tests/` | `ruff check --fix` (aucun risque), ou laisser ? |
+| Dette | Journal non borné | `runs.jsonl` grossit indéfiniment (une ligne par analyse). `jobsetmatch.log` a un `RotatingFileHandler` (5 Mo × 3), pas le journal de run. | `app/utils/run_log.py` | Sans objet à court terme (quelques lignes/semaine) ; à revoir si le volume monte. |
 
-**D8 — choix de session non tracés** (faits sous `/scope`, à enregistrer) :
-- Plugin **loopback-only** : rejet à la saisie de tout host ≠ `127.0.0.1`
-  (remplace l'avertissement `url-warning`). Décision « garder backend local ».
-- Bouton **« Ré-analyser quand même »** → `refresh:true` propagé jusqu'au backend.
-- `extract.js` : troncature **15 000 → 50 000** (alignée sur `AnalyzeRequest.content`).
-- `auth.py` : 401 renvoie `{"error": ...}` (et non `{"detail": ...}`) — cohérent
-  avec le reste de l'API, lu par le service worker.
-- `plugin/sign.sh` : signature **unlisted** AMO (voie A retenue contre Automa).
+**Résolus depuis la passe précédente** : **D8** — les 5 choix du lot « durcissement
+plugin » (loopback-only, bouton ré-analyse, troncature 50 000, forme d'erreur
+`{"error": ...}`, signature unlisted) sont désormais tracés dans `decisions.md`.
+D1–D5 l'étaient déjà.
 
-**Résolus aux passes précédentes** : D1 (échelle seuil 1-10), D2–D5 (refs CLAUDE.md,
-README `.env`, note ASCII, `max_tokens_outreach`). Le point 2 du dernier scope
-(`needs_fetch`) a été **écarté** : le backend ne perd jamais le contenu plugin
-(`pipeline.py:181`, fetch retenu seulement si plus long).
+**Docs en place** — les trois fichiers de `docs/` gagnent leur place :
+- `architecture.md` (carte) et ce référentiel : **possédés** par `/document`,
+  régénérés en place, stamp `94b2644`.
+- `baseline.md` : **complémentaire** — objet distinct (protocole opératoire +
+  résultats à remplir dans le temps), cycle de vie propre, lié depuis les deux
+  autres. Ni redondant, ni orphelin.
 
-**Docs en place** : `architecture.md` (carte) et ce référentiel — les deux seuls
-fichiers `docs/`, à jour (stamp `e12a4e8`). Aucun doc redondant/orphelin.
-
-Hors de ces points, le code est **aligné** sur les décisions enregistrées — y
-compris la limite DNS rebinding, explicitement assumée (décision « Anti-SSRF :
-revalidation par saut » + docstring `_validate_url`), donc *pas* un drift.
+Hors de ces points, le code est **aligné** sur les décisions enregistrées. Deux
+limites sont explicitement **assumées** et ne sont donc *pas* des drifts : la
+non-couverture du DNS rebinding (décision « Anti-SSRF : revalidation par saut » +
+docstring `_validate_url`) et l'aveuglement du check verbatim à la recomposition
+(décision « Check verbatim par couverture de mots » + docstring `verbatim.py`).
 
 ---
 
@@ -57,6 +58,8 @@ verrouillé par test), `needs_fetch: bool`, `refresh: bool`.
 
 **Gotcha** : `/stats` agrège la consommation depuis le démarrage du process ; le
 coût d'une analyse isolée est calculé par diff dans `Pipeline.run` (`cost_before`).
+`/stats` n'expose **aucune durée** — les latences vivent uniquement dans
+`runs.jsonl` (voir « Journal de run »).
 
 **Erreurs** : auth échouée → `401 {"error": "Unauthorized"}` (clé `error`, pas
 `detail` — cohérent avec `AnalyzeResponse.error`, lu par le service worker du
@@ -75,34 +78,99 @@ echo "contenu" | python -m app.main <URL>
   accepte `app_config` optionnel »).
 - Sortie : `AnalyzeResponse` en JSON indenté sur stdout.
 
+### Point d'entrée mesure (`scripts/runs_report.py`)
+
+```
+uv run python scripts/runs_report.py [chemin/runs.jsonl]
+```
+Agrège le journal de run (défaut : `runs.jsonl` à la racine) et imprime, dans
+l'ordre : répartition des `status` ; **latence par étape**, triée par médiane
+décroissante (l'étape la plus lourde en tête — celle à instrumenter plus finement) ;
+coût analyse seule vs run complet ; dispersion des scores + écart-type ; contrat
+verbatim par champ avec les 10 premiers `misses` lisibles ; taux de réussite des
+étapes best-effort ; répartition `content_source`. Aucun appel réseau, aucun coût.
+
 ### Orchestrateur (`app/pipeline.py`)
 
 `Pipeline.run(request) -> AnalyzeResponse`. Enchaînement : fallback contenu →
 (`gather` analyse offre ‖ capture PDF) → analyse entreprise (sauf fiche existante)
-→ score gate → (`gather` lettre ‖ outreach si gate) → écriture vault.
+→ score gate → (`gather` lettre ‖ outreach si gate) → check verbatim → écriture vault.
 
 - **Best-effort** : PDF, entreprise, lettre, outreach échouent silencieusement
   (loggés, `None`). Seule une `AnalysisError` (analyse offre) renvoie
   `status="error"`.
 - **Dédup** : `_maybe_fetch_fallback` ne fetch que si `needs_fetch` ou contenu
-  `< MIN_CONTENT_LENGTH` (200). `url_already_analyzed` / `company_exists`
-  court-circuitent si `refresh` est faux.
+  `< MIN_CONTENT_LENGTH` (200), et ne retient le résultat que s'il est **plus long**
+  que le contenu plugin — le contenu du plugin n'est donc jamais perdu.
+  `url_already_analyzed` / `company_exists` court-circuitent si `refresh` est faux.
+- **Mesure** : un `RunRecorder` est ouvert en tête de `run()` et écrit en `finally`.
+  `_analyze_and_capture(content, url, recorder)` chronomètre **chaque branche du
+  `gather` séparément**.
+- Helpers privés : `_score_fields` (les 4 notes + `decision`, pour lire leur
+  *dispersion*), `_verbatim_report` (confronte `keyPointsInJobOffer`,
+  `keyWordsToUse` et `suggestions_cv.mots_cles` au texte de l'offre).
 - ⚠ drift D6 : `CompanyAnalyzer` est instancié avec la température `analysis`
   (pas de clé `company`).
+- ⚠ drift D9 : `_should_generate_letter(result, threshold)` renvoie `sa.decision`
+  tel quel quand `threshold <= 0` — le cas par défaut.
+- ⚠ debt D7 : `OutreachResult` importé deux fois (lignes 19 et 24).
 
 ### Services (`app/services/`)
 
 | Service | Méthode publique | Comportement / gotcha |
 |---|---|---|
 | `OfferAnalyzer` | `analyze(content, url) -> AnalysisResult` | Un appel LLM → JSON structuré. Lève `AnalysisError` si parsing/échec → **fait échouer le pipeline**. |
-| `CompanyAnalyzer` | `analyze(company_name) -> str \| None` | Boucle tool-use (`MAX_TOOL_ITERATIONS=5`) + Brave Search. Si la limite est atteinte, **appel final sans tools** pour forcer une synthèse (décision dédiée). |
+| `CompanyAnalyzer` | `analyze(company_name) -> str \| None` | Boucle tool-use (`MAX_TOOL_ITERATIONS=5`) + Brave Search. Si la limite est atteinte, **appel final sans tools** pour forcer une synthèse (décision dédiée). Candidat n°1 au temps de run : jusqu'à 5 × (1 appel Brave + 1 appel LLM). |
 | `CoverLetterGenerator` | `generate(analysis, offer_content) -> str` | Best-effort dans le pipeline. `max_tokens=llm.max_tokens` (8192). |
 | `OutreachGenerator` | `generate(analysis, offer_content) -> OutreachResult` | Accroche LinkedIn + email + suggestions CV. `max_tokens=llm.max_tokens_outreach` (4096, clé config dédiée). |
 | `ContentFetcher` | `fetch_clean_text(url) -> str \| None` ; `capture_pdf(url) -> bytes \| None` | Anti-SSRF : `_validate_url` par **saut** (httpx `follow_redirects=False`, `MAX_REDIRECTS=5`) ; Playwright filtré par `_guard_route`. Limite DNS rebinding assumée. Browser Playwright lazy + persistant ; honore `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (Chromium système) si défini. |
 | `DocumentLoader` | `load() -> dict[str,str]` | Charge les docs perso du vault (glob), produit des blocs système ; honore le flag `cache` par doc. |
 | `ObsidianWriter` | `write(..., analysis_meta=None) -> Path` ; `company_exists` ; `url_already_analyzed` | Slug `Entreprise - Poste - Date` ; suffixe hash si `unknown`. `ensure_within` garde-fou path traversal. `analysis_meta` (optionnel) → écrit `prompt_version`/`model`/`temperature`/`cost_usd` au frontmatter `.analyse.md` (attribution, cf. ci-dessous). |
 | `BraveSearch` | (outil du CompanyAnalyzer) | Client REST httpx ; `BraveSearchError`. Désactivé si `BRAVE_API_KEY` vide. |
-| `PromptLoader` | `load(key) -> str` | Vault (override) sinon constante Python. En pratique : constantes Python (section `prompts` vide). |
+| `PromptLoader` | `load(key) -> str` | Vault (override) sinon constante Python. Fallbacks disponibles : `analysis`, `company`, `generation`, `outreach` — **pas** `context` (cf. code mort). En pratique : constantes Python (section `prompts` vide). |
+
+### Couche mesure (`app/utils/run_log.py`, `app/utils/verbatim.py`)
+
+**`RunRecorder(url, *, path=None)`** — une instance **par run** (l'objet `Pipeline`
+est partagé entre requêtes, les mesures non).
+
+| Méthode | Effet |
+|---|---|
+| `set(**fields)` | Ajoute des champs à la ligne du run. |
+| `stage(name)` | Context manager synchrone ; enregistre la durée **même si le bloc lève** (l'étape qui a échoué est justement celle dont on veut la durée). |
+| `timed(name, coro)` | Variante pour une coroutine passée à `asyncio.gather`. |
+| `write()` | Écrit la ligne JSONL, ajoute `durations_s.total`. **Ne lève jamais** : une `OSError` est loggée en warning. |
+
+Destination : `DEFAULT_RUN_LOG` = `runs.jsonl` à la racine du repo (git-ignoré).
+Surchargeable par le paramètre `path` — les tests s'appuient sur un fixture
+`autouse` dans `tests/conftest.py` qui repointe `DEFAULT_RUN_LOG` vers `tmp_path`.
+
+Champs de la ligne : `ts`, `url`, `status`, `error`, `refresh`, `prompt_version`,
+`model`, `temperature`, `content_chars_in`, `content_chars_used`, `content_source`
+(`plugin|fetch`), `analysis_cost_usd`, `run_cost_usd`, `company_name`, `position`,
+`vault_path`, `company_step` (`cached|ok|failed`), `pdf_captured`,
+`letter_generated`, `outreach_generated`, `gate_passed`, `scores`, `verbatim`,
+`durations_s`.
+
+**`check_items(items, source) -> dict`** — le check déterministe. Retourne
+`{n, exact, coverage, misses, min_coverage}` :
+
+- `exact` : part des éléments dont la forme normalisée est une **sous-chaîne** de
+  la source. Normalisation = minuscules + ponctuation et espaces réduits ; les
+  **accents sont conservés** (les retirer ferait matcher des mots différents).
+- `coverage` : part moyenne des **mots** de chaque élément présents dans la source.
+  Distingue « tronqué » (couverture haute, exact faux) d'« inventé » (les deux bas).
+- `misses` : les éléments sous `MIN_COVERAGE` (0.8), avec leur couverture — lisibles,
+  donc arbitrables.
+- `min_coverage` : le seuil est **enregistré dans chaque rapport**. Deux rapports
+  qui ne portent pas leur seuil ne sont pas comparables.
+- Liste vide ou source vide → `n=0`, `exact`/`coverage` à `None` (pas de score
+  inventé sur rien).
+
+**⚠ Limite assumée** : la couverture par mots ne voit pas la recomposition. Une
+phrase assemblée à partir de trois passages réels de l'offre passe le seuil sans
+être un verbatim ; un détail faux glissé dans une phrase par ailleurs recopiée
+passe aussi. Détecter ces cas demanderait un alignement de séquences.
 
 ### Couche LLM (`app/llm/`)
 
@@ -126,7 +194,9 @@ Secrets (`.env`, via `Settings`) : `ANTHROPIC_API_KEY` (obligatoire), `AUTH_TOKE
 **lu directement via `os.environ`** par `content_fetcher` (pas un champ `Settings`).
 Écrit par `install.sh` quand le build Playwright manque (OS récent).
 
-Métier (`config.yaml`, via `AppConfig`) :
+Métier — le fichier actif est **`~/.config/jobset-match/config.yaml`** (et non un
+`config.yaml` à la racine du repo : `config.example.yaml` en est le modèle,
+`install.sh` fait la copie), via `AppConfig` :
 
 | Section | Clé | Contrôle |
 |---|---|---|
@@ -135,7 +205,7 @@ Métier (`config.yaml`, via `AppConfig`) :
 | `llm` | `temperatures.{analysis,generation,outreach}` | Température par tâche. ⚠ D6 : pas de clé `company` (réutilise `analysis`). |
 | `llm` | `max_tokens` | 8192 par défaut (offer/company/lettre). |
 | `llm` | `max_tokens_outreach` | 4096 par défaut (sorties courtes : accroche + email). |
-| `server` | `score_threshold` | Seuil sur `chanceRating` (**échelle 1-10**, cf. `prompts/analysis.py`). `0.0` = toujours générer. |
+| `server` | `score_threshold` | Seuil sur `chanceRating` (**échelle 1-10**, cf. `prompts/analysis.py`). `0.0` = toujours générer. ⚠ D9. |
 | `server` | `host`, `port` | Bind serveur (défaut `127.0.0.1:8000`). |
 
 **Résolution** : `LLMModelsConfig.resolve(service)` → override ou `default`.
@@ -152,9 +222,19 @@ prompt `analysis`, via `app/utils/prompt_version.py`), `model`, `temperature`,
 - **A/B** : ré-analyser une offre après avoir édité `app/prompts/analysis.py`
   (`--refresh`) crée `.analyse.vN.md` avec un nouveau `prompt_version` → comparaison
   côte à côte (Obsidian Bases : grouper par `prompt_version` / `model`).
+  Le même `prompt_version` segmente aussi les lignes de `runs.jsonl`.
 - **⚠ Piège** : ne pas optimiser sur les scores (`chanceRating`…) — ils sont
-  **auto-attribués par le LLM**. Le signal de qualité réel est le `status` humain
-  (postulé / entretien / rien). Cf. `anti-patterns.md` « métrique auto-attribuée ».
+  **auto-attribués par le LLM**. Trois signaux, à ne pas confondre :
+
+  | Signal | Nature | Où |
+  |---|---|---|
+  | Scores du modèle | Auto-évaluation — **pas** un signal de qualité | `.analyse.md`, `runs.jsonl:scores` |
+  | Contrat verbatim | **Vérifiable** — mécanique, même réponse à chaque run | `runs.jsonl:verbatim` |
+  | `status` humain | **Vérité terrain** — rare et différée | frontmatter `.analyse.md` |
+
+  Cf. `anti-patterns.md` « métrique auto-attribuée » et « demander l'honnêteté
+  dans le prompt ». Corollaire : avant d'optimiser un de ces nombres, en nommer
+  un second à surveiller.
 
 ### Plugin Firefox (`plugin/`)
 

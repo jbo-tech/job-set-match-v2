@@ -1,13 +1,14 @@
 ---
-generated_from_commit: e12a4e8
-generated_on: 2026-06-18
+generated_from_commit: 94b2644
+generated_on: 2026-08-26
 ---
 
 # Architecture — Job Set & Match V2
 
 > Documentation d'orientation (carte du système). Pour l'installation et l'usage,
 > voir le [README](../README.md). Pour le référentiel détaillé + les écarts à
-> arbitrer, voir [reference.md](./reference.md).
+> arbitrer, voir [reference.md](./reference.md). Pour le protocole de test réel
+> et la baseline mesurée, voir [baseline.md](./baseline.md).
 
 ## Quoi & pourquoi
 
@@ -20,6 +21,11 @@ via Bases).
 
 Idée centrale : *capture → analyse LLM multi-étapes → dossier vault*, le tout en
 local, un seul utilisateur, une analyse à la fois.
+
+Un second fil traverse tout le système : **chaque run se mesure lui-même**. Durée
+par étape, coût, version de prompt et respect des contrats de prompt sont écrits
+dans un journal local. Sans ces mesures, aucune optimisation ne serait prouvable
+— seulement affirmée.
 
 ## Ordre de lecture
 
@@ -39,13 +45,15 @@ Pour comprendre le système, lire dans cet ordre :
    quand on veut comprendre comment un `model_id` devient un appel API.
 7. **`config.yaml` + `app/config.py`** — la config métier (vault, modèles,
    températures, serveur) vs les secrets (`.env`).
+8. **`app/utils/run_log.py` + `app/utils/verbatim.py`** — la couche de mesure.
+   À lire en dernier : elle ne change rien au comportement, elle l'observe.
 
 ## Composants
 
 | Module | Responsabilité (une ligne) |
 |---|---|
 | `app/main.py` | App FastAPI : endpoints `/health` `/stats` `/analyze`, mode CLI, logging rotatif, lifespan, sémaphore, dédup URL en mémoire. |
-| `app/pipeline.py` | Orchestrateur central : enchaîne fetch → analyse → entreprise → score gate → lettre/outreach → écriture vault. |
+| `app/pipeline.py` | Orchestrateur central : enchaîne fetch → analyse → entreprise → score gate → lettre/outreach → écriture vault, et mesure chaque étape. |
 | `app/config.py` | `Settings` (secrets `.env`) + `AppConfig` (métier `config.yaml`) ; `LLMModelsConfig.resolve()` mappe service→modèle. |
 | `app/models.py` | Schémas Pydantic : requête/réponse plugin, `AnalysisResult` (scoring), `OutreachResult`. |
 | `app/vault_layout.py` | Parse la section `vault` de `config.yaml` (chemins, docs perso cacheables, override prompts). |
@@ -61,7 +69,8 @@ Pour comprendre le système, lire dans cet ordre :
 | `app/services/obsidian_writer.py` | Écrit le dossier d'offre dans le vault ; dédup par URL et par entité. |
 | `app/services/brave_search.py` | Client REST Brave Search (outil du CompanyAnalyzer). |
 | `app/services/prompt_loader.py` | Charge un prompt depuis le vault (override) ou les constantes Python (fallback). |
-| `app/utils/` | `dedup` (fenêtre anti-doublon), `paths` (slug + `ensure_within`), `token_logger`, `pricing` (coûts dynamiques), `prompt_version` (empreinte auto d'un prompt pour l'attribution). |
+| `app/utils/` | `dedup` (fenêtre anti-doublon), `paths` (slug + `ensure_within`), `token_logger` (coût par opération), `pricing` (coûts dynamiques), `prompt_version` (empreinte auto d'un prompt), **`run_log`** (durée par étape → `runs.jsonl`), **`verbatim`** (check déterministe des contrats de prompt). |
+| `scripts/runs_report.py` | Agrège `runs.jsonl` : issues, latence par étape, coût, dispersion des scores, contrat verbatim, étapes best-effort. |
 | `plugin/` | Extension Firefox MV3 : `extract.js` (contenu page), `service_worker.js` (POST backend, propage `refresh`), `popup` (UI + ré-analyse + config token, backend **loopback-only**). `sign.sh` signe l'extension (canal unlisted AMO). |
 
 ## Comment ça s'imbrique
@@ -74,13 +83,13 @@ flowchart TD
     A -->|401 si token KO| P
     A --> S{Sémaphore<br/>1 à la fois}
     S --> D0[Dédup URL en mémoire<br/>fenêtre 30s]
-    D0 --> R[Pipeline.run]
+    D0 --> R[Pipeline.run<br/>ouvre un RunRecorder]
 
     R --> F[_maybe_fetch_fallback<br/>contenu trop court ?]
     F -->|oui| CF[ContentFetcher.fetch_clean_text<br/>httpx + bs4, anti-SSRF]
     F --> DV[Dédup vault<br/>url_already_analyzed]
 
-    DV --> PAR1[asyncio.gather]
+    DV --> PAR1[asyncio.gather<br/>chaque branche chronométrée]
     PAR1 --> OA[OfferAnalyzer.analyze<br/>LLM → AnalysisResult]
     PAR1 --> PDF[ContentFetcher.capture_pdf<br/>Playwright, best-effort]
 
@@ -94,11 +103,15 @@ flowchart TD
     PAR2 --> CL[CoverLetterGenerator]
     PAR2 --> OG[OutreachGenerator]
 
-    GATE --> W[ObsidianWriter.write]
-    PAR2 --> W
+    GATE --> VB[_verbatim_report<br/>check déterministe, sans LLM]
+    PAR2 --> VB
+    VB --> W[ObsidianWriter.write]
     PDF --> W
     W --> V[(Vault Obsidian<br/>Markdown + PDF)]
     W -->|AnalyzeResponse| P
+
+    R -.->|finally, quelle que soit l'issue| RL[(runs.jsonl<br/>durées + coûts + scores + verbatim)]
+    RL --> RR[scripts/runs_report.py]
 ```
 
 Points clés du flux :
@@ -114,6 +127,11 @@ Points clés du flux :
 - **Provider résolu par modèle** : chaque service reçoit un client LLM créé
   d'après le préfixe du `model_id` (voir `factory.py`). Un même provider peut
   servir plusieurs services ; un champ modèle vide retombe sur `default`.
+- **Mesure hors-bande** : le `RunRecorder` est ouvert en début de `run()` et
+  écrit en `finally`. Un run dédupliqué ou en erreur produit donc une ligne lui
+  aussi — le taux d'échec et la durée de l'étape qui a échoué sont des mesures.
+  Dans un `gather`, **chaque branche est chronométrée séparément** : lancées
+  ensemble, seule la plus lente compte, encore faut-il savoir laquelle.
 
 ## Frontières & points d'extension
 
@@ -122,8 +140,17 @@ Points clés du flux :
   provider-agnostiques (ils ne voient que `LLMClient`).
 - **Changer un prompt** → `app/prompts/*.py` (source de vérité) ; override
   optionnel via le vault (section `prompts` de `config.yaml` + `PromptLoader`).
+  Avant de toucher un prompt : nommer la métrique optimisée **et** celle qu'on
+  surveille (cf. anti-pattern « optimiser un nombre sans en surveiller un second »).
 - **Ajouter une étape pipeline** → `app/pipeline.py`. Injecter les dépendances
-  par le constructeur (pattern existant), garder le best-effort pour le non-critique.
+  par le constructeur (pattern existant), garder le best-effort pour le non-critique,
+  et **l'envelopper dans un `recorder.stage()`** — une étape non chronométrée ne se
+  diagnostique pas.
+- **Ajouter une mesure** → `app/utils/run_log.py` pour un champ transversal,
+  `app/utils/verbatim.py` pour un nouveau contrat vérifiable, puis afficher dans
+  `scripts/runs_report.py`. Règle : pousser un maximum de questions du côté
+  **vérifiable** (calculable sans LLM ni humain) ; ne jamais mesurer la qualité
+  par les scores que le modèle s'attribue.
 - **Changer la structure du dossier vault** → `app/services/obsidian_writer.py`.
 - **Ne pas toucher sans raison** :
   - `app/utils/paths.py` (`ensure_within`) — garde-fou path traversal.
@@ -138,6 +165,19 @@ Points clés du flux :
 - **Setup / Playwright** → `install.sh` (idempotent) : si le build Chromium de
   Playwright manque (OS récent), bascule sur un Chromium système et écrit
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` dans `.env` (lu par `content_fetcher`).
+
+## Ce que le système n'est pas
+
+Deux non-choix assumés, utiles pour ne pas les re-débattre :
+
+- **Pas de sourcing d'offres.** L'entrée est une offre que l'humain a déjà
+  choisie et ouverte dans son navigateur. Pas de scraping de job boards, pas de
+  recherche multi-sources. Le signal d'entrée est meilleur et les conditions
+  d'utilisation des sites ne sont pas en jeu.
+- **Pas de graphe d'agent.** Le pipeline est un DAG linéaire : deux `gather`, une
+  porte sur un booléen. Aucun edge dont le modèle décide la destination. La seule
+  brique agentique — la boucle tool-use de `CompanyAnalyzer` — est bornée à 5
+  itérations. Cf. décision « LangGraph écarté ».
 
 ## Type de projet
 
