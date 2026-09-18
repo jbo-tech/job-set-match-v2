@@ -27,7 +27,9 @@ from app.services.offer_analyzer import AnalysisError, OfferAnalyzer
 from app.services.outreach_generator import OutreachGenerator
 from app.services.prompt_loader import PromptLoader
 from app.utils.prompt_version import prompt_fingerprint
+from app.utils.run_log import RunRecorder
 from app.utils.token_logger import get_stats
+from app.utils.verbatim import check_items
 
 logger = logging.getLogger(__name__)
 
@@ -92,29 +94,53 @@ class Pipeline:
 
     async def run(self, request: AnalyzeRequest) -> AnalyzeResponse:
         """Exécute le pipeline complet sur une requête d'analyse."""
+        url_str = str(request.url)
+        recorder = RunRecorder(url_str)
         try:
             cost_before = get_stats().cost_usd
-            url_str = str(request.url)
             refresh = request.refresh
             logger.info("Analyse démarrée : %s (refresh=%s)", url_str, refresh)
+            recorder.set(
+                refresh=refresh,
+                prompt_version=self.analysis_prompt_version,
+                model=self.analysis_model,
+                temperature=self.analysis_temperature,
+                content_chars_in=len(request.content),
+            )
 
-            content = await self._maybe_fetch_fallback(request, url_str)
+            with recorder.stage("fetch_fallback"):
+                content = await self._maybe_fetch_fallback(request, url_str)
+            # Identité et non longueur : `_maybe_fetch_fallback` renvoie l'objet
+            # d'origine quand le fetch n'a pas servi.
+            recorder.set(
+                content_chars_used=len(content),
+                content_source="fetch" if content is not request.content else "plugin",
+            )
 
             if not refresh and self.obsidian_writer.url_already_analyzed(url_str):
                 logger.info("URL déjà analysée dans le vault, skip : %s", url_str)
+                recorder.set(status="deduplicated")
                 return AnalyzeResponse(status="deduplicated")
 
-            analysis, pdf_bytes = await self._analyze_and_capture(content, url_str)
+            analysis, pdf_bytes = await self._analyze_and_capture(content, url_str, recorder)
             # À ce stade, seule l'analyse d'offre a coûté (capture PDF gratuite,
             # entreprise/lettre/outreach pas encore lancées) → coût analyse isolé.
             analysis_cost = round(get_stats().cost_usd - cost_before, 6)
+            recorder.set(
+                analysis_cost_usd=analysis_cost,
+                pdf_captured=pdf_bytes is not None,
+                scores=_score_fields(analysis),
+            )
 
             company_name = analysis.jobSummary.jobCompany
             if not refresh and self.obsidian_writer.company_exists(company_name):
                 logger.info("Fiche entité existante, skip CompanyAnalyzer : %s", company_name)
                 company_report = None
+                recorder.set(company_step="cached")
             else:
-                company_report = await self._analyze_company(company_name)
+                with recorder.stage("company"):
+                    company_report = await self._analyze_company(company_name)
+                recorder.set(company_step="ok" if company_report else "failed")
 
             should_generate_letter = _should_generate_letter(
                 analysis, self.app_config.server.score_threshold
@@ -129,25 +155,40 @@ class Pipeline:
             cover_letter = None
             outreach = None
             if should_generate_letter:
-                cover_letter, outreach = await self._generate_all(analysis, content)
-
-            vault_path = self.obsidian_writer.write(
-                result=analysis,
-                url=url_str,
-                offer_content=content,
-                company_report=company_report,
-                cover_letter=cover_letter,
-                outreach=outreach,
-                pdf_bytes=pdf_bytes,
-                analysis_meta={
-                    "prompt_version": self.analysis_prompt_version,
-                    "model": self.analysis_model,
-                    "temperature": self.analysis_temperature,
-                    "cost_usd": analysis_cost,
-                },
+                with recorder.stage("generation"):
+                    cover_letter, outreach = await self._generate_all(analysis, content)
+            recorder.set(
+                letter_generated=cover_letter is not None,
+                outreach_generated=outreach is not None,
+                gate_passed=should_generate_letter,
+                verbatim=_verbatim_report(analysis, outreach, content),
             )
 
+            with recorder.stage("vault_write"):
+                vault_path = self.obsidian_writer.write(
+                    result=analysis,
+                    url=url_str,
+                    offer_content=content,
+                    company_report=company_report,
+                    cover_letter=cover_letter,
+                    outreach=outreach,
+                    pdf_bytes=pdf_bytes,
+                    analysis_meta={
+                        "prompt_version": self.analysis_prompt_version,
+                        "model": self.analysis_model,
+                        "temperature": self.analysis_temperature,
+                        "cost_usd": analysis_cost,
+                    },
+                )
+
             run_cost = round(get_stats().cost_usd - cost_before, 6)
+            recorder.set(
+                status="success",
+                company_name=analysis.jobSummary.jobCompany,
+                position=analysis.jobSummary.jobTitle,
+                run_cost_usd=run_cost,
+                vault_path=str(vault_path),
+            )
 
             return AnalyzeResponse(
                 status="success",
@@ -162,10 +203,16 @@ class Pipeline:
 
         except AnalysisError as e:
             logger.exception("Échec analyse LLM")
+            recorder.set(status="error", error=f"AnalysisError: {e}")
             return AnalyzeResponse(status="error", error=str(e))
         except Exception as e:  # pragma: no cover - filet de sécurité
             logger.exception("Erreur pipeline inattendue")
+            recorder.set(status="error", error=f"{type(e).__name__}: {e}")
             return AnalyzeResponse(status="error", error=f"{type(e).__name__}: {e}")
+        finally:
+            # Un run non mesuré est un run perdu : on écrit la ligne quelle que
+            # soit l'issue, y compris en erreur (le taux d'échec est une mesure).
+            recorder.write()
 
     # ------------------------------------------------------------------ étapes
 
@@ -185,12 +232,16 @@ class Pipeline:
         return content
 
     async def _analyze_and_capture(
-        self, content: str, url: str
+        self, content: str, url: str, recorder: RunRecorder
     ) -> tuple[AnalysisResult, bytes | None]:
-        """Lance analyse offre et capture PDF en parallèle."""
+        """Lance analyse offre et capture PDF en parallèle.
+
+        Les deux branches sont chronométrées séparément : lancées ensemble,
+        seule la plus lente compte, encore faut-il savoir laquelle.
+        """
         results = await asyncio.gather(
-            self.offer_analyzer.analyze(content, url),
-            self.content_fetcher.capture_pdf(url),
+            recorder.timed("analysis", self.offer_analyzer.analyze(content, url)),
+            recorder.timed("pdf_capture", self.content_fetcher.capture_pdf(url)),
             return_exceptions=True,
         )
         analysis_result, pdf_result = results
@@ -256,6 +307,41 @@ class Pipeline:
         except Exception as e:
             logger.warning("OutreachGenerator échec : %s", e)
             return None
+
+
+def _score_fields(result: AnalysisResult) -> dict:
+    """Les 4 notes + le total, pour lire leur dispersion sur un lot de runs.
+
+    Ces notes sont auto-attribuées par le LLM : elles ne mesurent pas la qualité
+    (cf. anti-pattern). On les enregistre pour vérifier qu'elles *discriminent*
+    — si tout se tasse entre 7 et 8, la porte `_should_generate_letter` ne
+    filtre rien.
+    """
+    sa = result.strategicRecommendations.shouldApply
+    return {
+        "career": result.careerFitAnalysis.careerDevelopmentRating,
+        "match": result.profileMatchAssessment.matchCompatibilityRating,
+        "success": result.competitiveProfile.successProbabilityRating,
+        "chance": sa.chanceRating,
+        "total": result.score_total,
+        "decision": sa.decision,
+    }
+
+
+def _verbatim_report(
+    result: AnalysisResult, outreach: OutreachResult | None, offer_content: str
+) -> dict:
+    """Confronte au texte de l'offre les champs que les prompts exigent verbatim."""
+    sr = result.strategicRecommendations
+    report = {
+        "key_points": check_items(sr.keyPointsInJobOffer, offer_content),
+        "keywords": check_items(sr.keyWordsToUse, offer_content),
+    }
+    if outreach is not None:
+        report["outreach_keywords"] = check_items(
+            outreach.suggestions_cv.mots_cles, offer_content
+        )
+    return report
 
 
 def _should_generate_letter(result: AnalysisResult, threshold: float) -> bool:

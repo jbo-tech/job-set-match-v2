@@ -1,5 +1,6 @@
 """Tests pour Pipeline — cache entité, flag refresh, flux principal."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,6 +18,7 @@ from app.models import (
     StrategicRecommendations,
 )
 from app.pipeline import Pipeline
+from app.services.offer_analyzer import AnalysisError
 
 
 def _make_analysis(company: str = "Acme Corp", decision: bool = False) -> AnalysisResult:
@@ -130,3 +132,47 @@ async def test_url_cache_checked_before_analysis(pipeline):
 
     assert response.status == "deduplicated"
     pipeline.offer_analyzer.analyze.assert_not_called()
+
+
+# --- Journal de run ---------------------------------------------------------
+
+
+def _run_records(tmp_path) -> list[dict]:
+    return [
+        json.loads(line)
+        for line in (tmp_path / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+
+
+async def test_run_reussi_ecrit_une_ligne_mesuree(pipeline, tmp_path):
+    await pipeline.run(_make_request())
+
+    (record,) = _run_records(tmp_path)
+    assert record["status"] == "success"
+    assert record["company_name"] == "Acme Corp"
+    assert record["prompt_version"] and record["model"] == "claude-test"
+    assert record["scores"]["chance"] == 5.0
+    assert {"analysis", "pdf_capture", "company", "vault_write", "total"} <= set(
+        record["durations_s"]
+    )
+    assert "key_points" in record["verbatim"]
+
+
+async def test_run_en_erreur_est_mesure_aussi(pipeline, tmp_path):
+    pipeline.offer_analyzer.analyze = AsyncMock(side_effect=AnalysisError("LLM KO"))
+
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "error"
+    (record,) = _run_records(tmp_path)
+    assert record["status"] == "error"
+    # La durée de l'étape qui a échoué est justement celle qui intéresse.
+    assert "analysis" in record["durations_s"]
+
+
+async def test_run_deduplique_est_mesure(pipeline, tmp_path):
+    await pipeline.run(_make_request())
+    await pipeline.run(_make_request())
+
+    statuses = [r["status"] for r in _run_records(tmp_path)]
+    assert statuses == ["success", "deduplicated"]

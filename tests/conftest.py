@@ -6,6 +6,12 @@ from app.config import AppConfig, LLMConfig, LLMModelsConfig, ServerConfig
 from app.vault_layout import VaultLayout, VaultPaths
 
 
+@pytest.fixture(autouse=True)
+def isolated_run_log(tmp_path, monkeypatch):
+    """Redirige le journal de run vers tmp — la suite ne pollue pas runs.jsonl."""
+    monkeypatch.setattr("app.utils.run_log.DEFAULT_RUN_LOG", tmp_path / "runs.jsonl")
+
+
 @pytest.fixture
 def app_config(tmp_path):
     """AppConfig déterministe avec un vault temporaire (indépendant du filesystem hôte)."""

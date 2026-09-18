@@ -1,0 +1,68 @@
+"""Journal de run — une ligne JSONL par analyse.
+
+Pourquoi : `token_logger` mesure déjà le **coût** par opération, mais aucune
+**durée** n'est mesurée nulle part. « Le pipeline est lent » ne se diagnostique
+donc pas : on ignore si le temps part dans l'analyse LLM, la boucle tool-use de
+CompanyAnalyzer (jusqu'à 5 itérations + appels Brave), ou le lancement de
+Playwright. Un chronomètre par étape est la condition pour poser la question.
+
+Le fichier reste local (à côté de `jobsetmatch.log`) : les runs contiennent des
+URLs d'offres et des scores, aucune raison de les envoyer ailleurs. Une ligne
+JSON par run s'agrège ensuite avec `scripts/runs_report.py`.
+"""
+
+import json
+import logging
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_RUN_LOG = Path(__file__).resolve().parent.parent.parent / "runs.jsonl"
+
+
+class RunRecorder:
+    """Collecte les mesures d'un run et écrit une ligne JSONL à la fin.
+
+    Instancié une fois par `Pipeline.run()` : l'instance de Pipeline est
+    partagée entre les requêtes, les mesures ne le sont pas.
+    """
+
+    def __init__(self, url: str, *, path: Path | None = None) -> None:
+        self.path = path or DEFAULT_RUN_LOG
+        self._started = time.perf_counter()
+        self._fields: dict[str, Any] = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "url": url,
+        }
+        self._durations: dict[str, float] = {}
+
+    def set(self, **fields: Any) -> None:
+        """Ajoute des champs au run courant."""
+        self._fields.update(fields)
+
+    @contextmanager
+    def stage(self, name: str):
+        """Chronomètre une étape. La durée est enregistrée même en cas d'erreur."""
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            self._durations[name] = round(time.perf_counter() - start, 3)
+
+    async def timed(self, name: str, coro):
+        """Variante pour une coroutine lancée dans un `asyncio.gather`."""
+        with self.stage(name):
+            return await coro
+
+    def write(self) -> None:
+        """Écrit la ligne JSONL. Ne doit jamais faire échouer un run."""
+        self._durations["total"] = round(time.perf_counter() - self._started, 3)
+        record = {**self._fields, "durations_s": self._durations}
+        try:
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as e:
+            logger.warning("Écriture runs.jsonl impossible : %s", e)
