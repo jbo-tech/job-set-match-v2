@@ -1,14 +1,14 @@
 ---
-generated_from_commit: 94b2644
-generated_on: 2026-08-26
+generated_from_commit: 4798380
+generated_on: 2026-09-18
 ---
 
 # Architecture — Job Set & Match V2
 
 > Documentation d'orientation (carte du système). Pour l'installation et l'usage,
 > voir le [README](../README.md). Pour le référentiel détaillé + les écarts à
-> arbitrer, voir [reference.md](./reference.md). Pour le protocole de test réel
-> et la baseline mesurée, voir [baseline.md](./baseline.md).
+> arbitrer, voir [reference.md](./reference.md). Pour le protocole de vérification
+> manuelle (E2E réel) et la baseline mesurée, voir [baseline.md](./baseline.md).
 
 ## Quoi & pourquoi
 
@@ -59,7 +59,7 @@ Pour comprendre le système, lire dans cet ordre :
 | `app/vault_layout.py` | Parse la section `vault` de `config.yaml` (chemins, docs perso cacheables, override prompts). |
 | `app/llm/` | Abstraction provider-agnostique : `protocol.py` (interface), `factory.py` (prefix→provider), clients Anthropic & OpenAI-compat. |
 | `app/middleware/auth.py` | Vérifie `X-Auth-Token` (hmac.compare_digest) sauf chemins publics. |
-| `app/prompts/` | Prompts LLM (analysis, company, generation, outreach) + `context.py` (assemblage de contexte). |
+| `app/prompts/` | Prompts LLM (analysis, company, generation, outreach). `context.py` est présent mais **mort** (référencé nulle part, cf. reference.md). |
 | `app/services/offer_analyzer.py` | Scoring de l'offre via LLM → `AnalysisResult` (JSON structuré). |
 | `app/services/company_analyzer.py` | Recherche entreprise via boucle tool-use + Brave Search → rapport Markdown. |
 | `app/services/cover_letter.py` | Génère la lettre de motivation (best-effort). |

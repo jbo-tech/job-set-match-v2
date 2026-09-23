@@ -3,7 +3,7 @@
 > Ce que le code fait réellement (surface publique), et les **écarts** avec
 > l'intention enregistrée (`.claude/context/decisions.md`). Carte pédagogique :
 > [architecture.md](./architecture.md). Install/usage : [README](../README.md).
-> Protocole de test réel et baseline : [baseline.md](./baseline.md).
+> Protocole de vérification manuelle et baseline : [baseline.md](./baseline.md).
 
 ## Drift — à arbitrer
 
@@ -13,24 +13,25 @@ par le code aujourd'hui. Liste = ta to-do d'arbitrage.
 | # | Type | Quoi | Où regarder | Question |
 |---|---|---|---|---|
 | D6 | Choix non tracé (mineur) | `CompanyAnalyzer` utilise `temperatures.get("analysis", 0.2)` — pas de clé `company` ; réutilise la temp d'analyse sans décision dédiée. | [`app/pipeline.py:77`](../app/pipeline.py), `config.yaml` (`temperatures`) | Ajouter une clé `company`, ou documenter le partage ? |
-| D7 | Dette cosmétique | Import dupliqué : `from app.models import OutreachResult` (ligne 24) en plus du groupe ligne 19. | `app/pipeline.py:19,24` | Fusionner (sans impact fonctionnel). |
+| D7 | Dette cosmétique | Import mal rangé : `from app.models import OutreachResult` (ligne 24) isolé au milieu des imports `services`, au lieu d'être dans le groupe `app.models` ligne 19. Pas de doublon. | `app/pipeline.py:19,24` | Regrouper (sans impact fonctionnel). |
 | **D9** | **Choix non tracé (structurant)** | La **porte de génération est inerte par défaut** : `score_threshold: 0.0` → `_should_generate_letter` ne regarde que `decision`, un booléen que le LLM s'attribue lui-même à partir d'un seuil de 7.1 **codé en dur dans le prompt**. Le seuil de config et le seuil du prompt vivent à deux endroits sans se parler. | [`app/prompts/analysis.py:70`](../app/prompts/analysis.py), `config.yaml` (`server.score_threshold`), `app/pipeline.py:347` | Le lot de référence tranchera : si `chanceRating` se tasse entre 7 et 8, la porte ne filtre rien. Remonter le seuil dans la config et le retirer du prompt ? |
-| Dette | **Test E2E jamais exécuté** | `status.md` répète « Next : test E2E manuel » depuis 2026-04. 174 tests unitaires verts, aucun run réel plugin→backend→vault validé. **Désormais outillé** : protocole + 15 cas dans [baseline.md](./baseline.md). | [`docs/baseline.md`](./baseline.md) | Dérouler le protocole, remplir la section « Résultats ». |
+| Dette | **Chaîne réelle vérifiable seulement à la main** | Plugin, LLM, Brave, Playwright et vault ne sont couverts que par des mocks ; aucun run réel validé à ce jour (0/8 chemins prouvés). Étapes : [baseline.md](./baseline.md). | [`docs/baseline.md`](./baseline.md) | Dérouler le protocole. |
 | Dette | **Code mort** | `app/prompts/context.py` (77 lignes, `CONTEXT_PROMPT`) n'est **référencé nulle part** : absent de `app/prompts/__init__.py`, jamais importé, jamais chargé par `PromptLoader` (dont les fallbacks sont analysis/company/generation/outreach). | `app/prompts/context.py` | Supprimer, ou le brancher s'il avait un usage prévu ? |
-| Dette | Lint | 7 constats `ruff` **antérieurs** au lot d'instrumentation : imports inutilisés dans `prompt_loader.py:13` et 4 fichiers de tests, 1 f-string sans placeholder. | `uv run ruff check app/ scripts/ tests/` | `ruff check --fix` (aucun risque), ou laisser ? |
+| Dette | Lint | 7 constats `ruff`, tous auto-corrigibles : import inutilisé `prompt_loader.py:13`, 5 dans 3 fichiers de tests (`test_llm`, `test_obsidian_writer`, `test_pipeline` ×3), 1 f-string sans placeholder (`test_content_fetcher.py:308`). | `uv run ruff check app/ scripts/ tests/` | `ruff check --fix` (aucun risque), ou laisser ? |
 | Dette | Journal non borné | `runs.jsonl` grossit indéfiniment (une ligne par analyse). `jobsetmatch.log` a un `RotatingFileHandler` (5 Mo × 3), pas le journal de run. | `app/utils/run_log.py` | Sans objet à court terme (quelques lignes/semaine) ; à revoir si le volume monte. |
 
-**Résolus depuis la passe précédente** : **D8** — les 5 choix du lot « durcissement
-plugin » (loopback-only, bouton ré-analyse, troncature 50 000, forme d'erreur
-`{"error": ...}`, signature unlisted) sont désormais tracés dans `decisions.md`.
-D1–D5 l'étaient déjà.
+**Corrigé depuis la passe précédente** : D7 décrivait un import en double ; il
+s'agit en fait d'un import mal rangé (une seule occurrence). Le lot
+d'instrumentation est commité (`264e530`) : docs et code sont de nouveau alignés
+sur `HEAD`. D1–D5 et D8 restent résolus.
 
 **Docs en place** — les trois fichiers de `docs/` gagnent leur place :
 - `architecture.md` (carte) et ce référentiel : **possédés** par `/document`,
-  régénérés en place, stamp `94b2644`.
-- `baseline.md` : **complémentaire** — objet distinct (protocole opératoire +
-  résultats à remplir dans le temps), cycle de vie propre, lié depuis les deux
-  autres. Ni redondant, ni orphelin.
+  régénérés en place, stamp `4798380`.
+- `baseline.md` : **adopté comme protocole de vérification manuelle** (il en a
+  l'objet sous un autre nom — pas de `test-protocol.md` parallèle). Désormais
+  aussi régénéré par `/document`, qui y **reporte les verdicts écrits à la main**
+  et relit `runs.jsonl`. Seul fichier dont l'état change sans que le code change.
 
 Hors de ces points, le code est **aligné** sur les décisions enregistrées. Deux
 limites sont explicitement **assumées** et ne sont donc *pas* des drifts : la
@@ -113,7 +114,7 @@ verbatim par champ avec les 10 premiers `misses` lisibles ; taux de réussite de
   (pas de clé `company`).
 - ⚠ drift D9 : `_should_generate_letter(result, threshold)` renvoie `sa.decision`
   tel quel quand `threshold <= 0` — le cas par défaut.
-- ⚠ debt D7 : `OutreachResult` importé deux fois (lignes 19 et 24).
+- ⚠ debt D7 : `OutreachResult` importé à part (ligne 24), hors du groupe `app.models` (ligne 19).
 
 ### Services (`app/services/`)
 
