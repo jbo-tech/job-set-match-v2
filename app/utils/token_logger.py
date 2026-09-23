@@ -36,18 +36,28 @@ _lock = Lock()
 def log_usage(usage, operation: str, model_id: str | None = None) -> float:
     """Loggue l'usage d'un appel LLM et retourne le coût estimé en USD.
 
-    `usage` peut être un objet Anthropic Usage, un LLMResponse Usage,
-    ou tout objet avec les attributs token count.
+    `usage` est un `app.llm.protocol.Usage` : chaque client provider traduit
+    déjà son format natif vers ce contrat (Anthropic `cache_creation_input_tokens`,
+    OpenAI `prompt_tokens_details.cached_tokens`...). Un objet d'une autre forme
+    est **rejeté** plutôt que compté zéro : les tokens de cache sont facturés
+    hors `input_tokens`, donc les ignorer silencieusement sous-estime tous les
+    coûts en aval (`/stats`, `runs.jsonl`, la baseline) sans que rien ne le signale.
     `model_id` est le modèle réel utilisé (fallback sur config.yaml default).
     """
     if model_id is None:
         model_id = get_app_config().llm.models.default
     pricing = resolve_model_pricing(model_id)
 
-    in_tokens = getattr(usage, "input_tokens", 0)
-    out_tokens = getattr(usage, "output_tokens", 0)
-    cache_create = getattr(usage, "cache_creation_input_tokens", 0) or 0
-    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    try:
+        in_tokens = usage.input_tokens or 0
+        out_tokens = usage.output_tokens or 0
+        cache_create = usage.cache_creation_tokens or 0
+        cache_read = usage.cache_read_tokens or 0
+    except AttributeError as e:
+        raise TypeError(
+            "log_usage attend un app.llm.protocol.Usage (input_tokens, output_tokens, "
+            f"cache_creation_tokens, cache_read_tokens) ; reçu un {type(usage).__name__}"
+        ) from e
 
     cost = (
         in_tokens * pricing["input"]
