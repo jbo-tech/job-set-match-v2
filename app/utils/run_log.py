@@ -13,6 +13,7 @@ JSON par run s'agrège ensuite avec `scripts/runs_report.py`.
 
 import json
 import logging
+import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +22,12 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 DEFAULT_RUN_LOG = Path(__file__).resolve().parent.parent.parent / "runs.jsonl"
+
+# Étiquetage optionnel d'un lot de mesure (baseline.md) : le seul mécanisme
+# est l'environnement du serveur déjà lancé, pas de flag CLI ni de champ API
+# — le plugin comme le CLI passent tous deux par ce même serveur.
+ENV_LOT = "JSM_RUN_LOT"
+ENV_CASE = "JSM_RUN_CASE"
 
 
 class RunRecorder:
@@ -61,6 +68,15 @@ class RunRecorder:
         """Écrit la ligne JSONL. Ne doit jamais faire échouer un run."""
         self._durations["total"] = round(time.perf_counter() - self._started, 3)
         record = {**self._fields, "durations_s": self._durations}
+        # Étiquetage lot/case lu au moment d'écrire la ligne (pas à la
+        # construction du recorder) : c'est l'environnement du serveur au
+        # moment du run qui fait foi. Absent → champ absent (pas de `null`).
+        lot = os.environ.get(ENV_LOT)
+        if lot:
+            record["lot"] = lot
+        case = os.environ.get(ENV_CASE)
+        if case:
+            record["case"] = case
         try:
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")

@@ -2,11 +2,10 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.llm.protocol import LLMResponse, Usage
 from app.models import (
     AnalysisResult,
     AnalyzeRequest,
@@ -21,7 +20,9 @@ from app.pipeline import Pipeline
 from app.services.offer_analyzer import AnalysisError
 
 
-def _make_analysis(company: str = "Acme Corp", decision: bool = False) -> AnalysisResult:
+def _make_analysis(
+    company: str = "Acme Corp", decision: bool = False
+) -> AnalysisResult:
     return AnalysisResult(
         jobSummary=JobSummary(
             jobTitle="Data Engineer",
@@ -52,8 +53,12 @@ def _mock_llm_client() -> MagicMock:
     client.model_id = "claude-test"
     client.complete = AsyncMock()
     client.complete_with_tools = AsyncMock()
-    client.format_assistant_message = MagicMock(return_value={"role": "assistant", "content": []})
-    client.format_tool_results = MagicMock(return_value=[{"role": "user", "content": []}])
+    client.format_assistant_message = MagicMock(
+        return_value={"role": "assistant", "content": []}
+    )
+    client.format_tool_results = MagicMock(
+        return_value=[{"role": "user", "content": []}]
+    )
     return client
 
 
@@ -66,14 +71,29 @@ def pipeline(monkeypatch, app_config):
         api_keys={"anthropic": "fake-key"},
     )
 
-    monkeypatch.setattr("app.pipeline.create_llm_client", lambda model, keys: _mock_llm_client())
-    monkeypatch.setattr("app.pipeline.PromptLoader", lambda vl: MagicMock(load=lambda key: f"PROMPT_{key}"))
+    monkeypatch.setattr(
+        "app.pipeline.create_llm_client", lambda model, keys: _mock_llm_client()
+    )
+    monkeypatch.setattr(
+        "app.pipeline.PromptLoader",
+        lambda vl: MagicMock(load=lambda key: f"PROMPT_{key}"),
+    )
 
     p = Pipeline(settings, app_config)
     p.offer_analyzer.analyze = AsyncMock(return_value=_make_analysis())
     p.content_fetcher.fetch_clean_text = AsyncMock(return_value=None)
     p.content_fetcher.capture_pdf = AsyncMock(return_value=None)
-    p.company_analyzer.analyze = AsyncMock(return_value="# Rapport Acme")
+    p.company_analyzer.analyze = AsyncMock(
+        return_value=(
+            "# Rapport Acme",
+            {
+                "company_iterations": 2,
+                "company_searches": ["Acme entreprise"],
+                "company_forced_final": False,
+                "company_empty_results": 0,
+            },
+        )
+    )
     p.cover_letter_generator.generate = AsyncMock(return_value=None)
     p.outreach_generator.generate = AsyncMock(return_value=None)
     return p
@@ -156,6 +176,34 @@ async def test_run_reussi_ecrit_une_ligne_mesuree(pipeline, tmp_path):
         record["durations_s"]
     )
     assert "key_points" in record["verbatim"]
+    assert record["company_iterations"] == 2
+    assert record["company_searches"] == ["Acme entreprise"]
+    assert record["company_forced_final"] is False
+    assert record["company_empty_results"] == 0
+
+
+async def test_run_company_echec_conserve_les_stats_de_boucle(pipeline, tmp_path):
+    # Un échec qui a consommé 5 itérations est précisément ce qu'on veut voir.
+    pipeline.company_analyzer.analyze = AsyncMock(
+        return_value=(
+            None,
+            {
+                "company_iterations": 5,
+                "company_searches": ["q1", "q2", "q3", "q4", "q5"],
+                "company_forced_final": True,
+                "company_empty_results": 2,
+            },
+        )
+    )
+
+    await pipeline.run(_make_request())
+
+    (record,) = _run_records(tmp_path)
+    assert record["company_step"] == "failed"
+    assert record["company_iterations"] == 5
+    assert record["company_forced_final"] is True
+    assert record["company_empty_results"] == 2
+    assert record["company_searches"] == ["q1", "q2", "q3", "q4", "q5"]
 
 
 async def test_run_en_erreur_est_mesure_aussi(pipeline, tmp_path):

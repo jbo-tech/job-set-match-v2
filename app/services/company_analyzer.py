@@ -63,15 +63,29 @@ class CompanyAnalyzer:
         self.max_tokens = max_tokens
         self.temperature = temperature
 
-    async def analyze(self, company_name: str) -> str | None:
-        """Analyse une entreprise et retourne le rapport markdown."""
+    async def analyze(self, company_name: str) -> tuple[str | None, dict]:
+        """Analyse une entreprise et retourne (rapport markdown, stats de la boucle).
+
+        Les stats (`company_iterations`, `company_searches`,
+        `company_forced_final`, `company_empty_results`) sont retournées y
+        compris quand la boucle échoue ou retourne `None` : un échec qui a
+        consommé 5 itérations est précisément ce qu'on veut pouvoir observer
+        dans `runs.jsonl`.
+        """
+        stats: dict = {
+            "company_iterations": 0,
+            "company_searches": [],
+            "company_forced_final": False,
+            "company_empty_results": 0,
+        }
+
         if not company_name or not company_name.strip():
             logger.warning("CompanyAnalyzer : nom d'entreprise vide")
-            return None
+            return None, stats
 
         if not self.brave_api_key:
             logger.warning("CompanyAnalyzer désactivé : BRAVE_API_KEY non configurée")
-            return None
+            return None, stats
 
         system_text = self.doc_loader.build_system_text(SYSTEM_INSTRUCTION)
         system_blocks = self.doc_loader.build_system_blocks(SYSTEM_INSTRUCTION)
@@ -91,6 +105,7 @@ class CompanyAnalyzer:
 
         try:
             for iteration in range(MAX_TOOL_ITERATIONS):
+                stats["company_iterations"] = iteration + 1
                 response = await self.client.complete_with_tools(
                     messages=messages,
                     system=system_text,
@@ -102,12 +117,13 @@ class CompanyAnalyzer:
                 log_usage(response.usage, f"company.iter{iteration}", response.model)
 
                 if response.stop_reason != "tool_use":
-                    return response.text or None
+                    return response.text or None, stats
 
                 messages.append(self.client.format_assistant_message(response))
-                tool_results = await self._execute_tools(response)
+                tool_results = await self._execute_tools(response, stats)
                 messages.extend(self.client.format_tool_results(tool_results))
 
+            stats["company_forced_final"] = True
             logger.warning(
                 "CompanyAnalyzer : limite de %d itérations atteinte, forçage du rapport final",
                 MAX_TOOL_ITERATIONS,
@@ -128,13 +144,13 @@ class CompanyAnalyzer:
                 temperature=self.temperature,
             )
             log_usage(final.usage, "company.final", final.model)
-            return final.text or None
+            return final.text or None, stats
 
         except Exception as e:
             logger.exception("CompanyAnalyzer erreur : %s", e)
-            return None
+            return None, stats
 
-    async def _execute_tools(self, response) -> list[ToolResult]:
+    async def _execute_tools(self, response, stats: dict) -> list[ToolResult]:
         """Execute tool calls and return results."""
         results = []
         for tc in response.tool_calls:
@@ -145,11 +161,15 @@ class CompanyAnalyzer:
                 continue
 
             query = tc.arguments.get("query", "")
+            stats["company_searches"].append(query)
             logger.info("CompanyAnalyzer : recherche '%s'", query)
             try:
                 content = await brave_web_search(query, self.brave_api_key)
+                if content == "(aucun résultat)":
+                    stats["company_empty_results"] += 1
                 results.append(ToolResult(tool_call_id=tc.id, content=content))
             except BraveSearchError as e:
+                stats["company_empty_results"] += 1
                 results.append(ToolResult(
                     tool_call_id=tc.id,
                     content=f"Erreur Brave Search : {e}",

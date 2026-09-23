@@ -8,6 +8,13 @@ from app.llm.protocol import LLMResponse, ToolCall, Usage
 from app.services import company_analyzer as ca_module
 from app.services.company_analyzer import CompanyAnalyzer
 
+DEFAULT_STATS = {
+    "company_iterations": 0,
+    "company_searches": [],
+    "company_forced_final": False,
+    "company_empty_results": 0,
+}
+
 
 @pytest.fixture(autouse=True)
 def _stub_log_usage(monkeypatch):
@@ -26,8 +33,12 @@ def _client() -> MagicMock:
     client.model_id = "claude-test"
     client.complete = AsyncMock()
     client.complete_with_tools = AsyncMock()
-    client.format_assistant_message = MagicMock(return_value={"role": "assistant", "content": []})
-    client.format_tool_results = MagicMock(return_value=[{"role": "user", "content": []}])
+    client.format_assistant_message = MagicMock(
+        return_value={"role": "assistant", "content": []}
+    )
+    client.format_tool_results = MagicMock(
+        return_value=[{"role": "user", "content": []}]
+    )
     return client
 
 
@@ -43,7 +54,9 @@ def _text_response(text: str) -> LLMResponse:
 def _tool_response(query: str, tool_id: str = "tool_1") -> LLMResponse:
     return LLMResponse(
         text="",
-        tool_calls=[ToolCall(id=tool_id, name="brave_search", arguments={"query": query})],
+        tool_calls=[
+            ToolCall(id=tool_id, name="brave_search", arguments={"query": query})
+        ],
         usage=Usage(input_tokens=10, output_tokens=20),
         model="claude-test",
         stop_reason="tool_use",
@@ -53,28 +66,44 @@ def _tool_response(query: str, tool_id: str = "tool_1") -> LLMResponse:
 async def test_returns_none_if_company_empty():
     c = _client()
     analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
-    assert await analyzer.analyze("") is None
-    assert await analyzer.analyze("   ") is None
+
+    report, stats = await analyzer.analyze("")
+    assert report is None
+    assert stats == DEFAULT_STATS
+
+    report, stats = await analyzer.analyze("   ")
+    assert report is None
+    assert stats == DEFAULT_STATS
     c.complete_with_tools.assert_not_called()
 
 
 async def test_returns_none_if_brave_key_missing():
     c = _client()
     analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="")
-    assert await analyzer.analyze("Acme") is None
+
+    report, stats = await analyzer.analyze("Acme")
+
+    assert report is None
+    assert stats == DEFAULT_STATS
     c.complete_with_tools.assert_not_called()
 
 
 async def test_immediate_text_response():
     c = _client()
-    c.complete_with_tools.return_value = _text_response("# Rapport Acme\nContenu markdown.")
+    c.complete_with_tools.return_value = _text_response(
+        "# Rapport Acme\nContenu markdown."
+    )
 
     analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
-    result = await analyzer.analyze("Acme")
+    report, stats = await analyzer.analyze("Acme")
 
-    assert result is not None
-    assert "Rapport Acme" in result
+    assert report is not None
+    assert "Rapport Acme" in report
     assert c.complete_with_tools.await_count == 1
+    assert stats["company_iterations"] == 1
+    assert stats["company_searches"] == []
+    assert stats["company_forced_final"] is False
+    assert stats["company_empty_results"] == 0
 
 
 async def test_tool_use_loop(monkeypatch):
@@ -88,11 +117,16 @@ async def test_tool_use_loop(monkeypatch):
     ]
 
     analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
-    result = await analyzer.analyze("Acme")
+    report, stats = await analyzer.analyze("Acme")
 
-    assert result == "# Rapport final"
+    assert report == "# Rapport final"
     assert brave_mock.await_count == 1
     assert c.complete_with_tools.await_count == 2
+    # Convergence en 2 tours : c'est précisément ce que ces champs doivent montrer.
+    assert stats["company_iterations"] == 2
+    assert stats["company_searches"] == ["Acme entreprise"]
+    assert stats["company_forced_final"] is False
+    assert stats["company_empty_results"] == 0
 
 
 async def test_brave_error_passes_error_back(monkeypatch):
@@ -108,8 +142,28 @@ async def test_brave_error_passes_error_back(monkeypatch):
     ]
 
     analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
-    result = await analyzer.analyze("Acme")
-    assert result == "Rapport partiel"
+    report, stats = await analyzer.analyze("Acme")
+
+    assert report == "Rapport partiel"
+    assert stats["company_searches"] == ["Acme"]
+    assert stats["company_empty_results"] == 1
+
+
+async def test_empty_brave_result_counted(monkeypatch):
+    brave_mock = AsyncMock(return_value="(aucun résultat)")
+    monkeypatch.setattr(ca_module, "brave_web_search", brave_mock)
+
+    c = _client()
+    c.complete_with_tools.side_effect = [
+        _tool_response("Acme obscure"),
+        _text_response("Rapport"),
+    ]
+
+    analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
+    _, stats = await analyzer.analyze("Acme")
+
+    assert stats["company_empty_results"] == 1
+    assert stats["company_searches"] == ["Acme obscure"]
 
 
 async def test_max_iterations_forces_final_report(monkeypatch):
@@ -117,15 +171,21 @@ async def test_max_iterations_forces_final_report(monkeypatch):
     monkeypatch.setattr(ca_module, "brave_web_search", brave_mock)
 
     c = _client()
-    c.complete_with_tools.side_effect = [_tool_response("query")] * ca_module.MAX_TOOL_ITERATIONS
+    c.complete_with_tools.side_effect = [
+        _tool_response("query")
+    ] * ca_module.MAX_TOOL_ITERATIONS
     c.complete.return_value = _text_response("Rapport forcé")
 
     analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
-    result = await analyzer.analyze("Acme")
+    report, stats = await analyzer.analyze("Acme")
 
-    assert result == "Rapport forcé"
+    assert report == "Rapport forcé"
     assert c.complete_with_tools.await_count == ca_module.MAX_TOOL_ITERATIONS
     assert c.complete.await_count == 1
+    # Saturation : les 5 itérations sont consommées et le forçage est tracé.
+    assert stats["company_iterations"] == ca_module.MAX_TOOL_ITERATIONS
+    assert stats["company_forced_final"] is True
+    assert len(stats["company_searches"]) == ca_module.MAX_TOOL_ITERATIONS
 
 
 async def test_exception_returns_none():
@@ -133,7 +193,30 @@ async def test_exception_returns_none():
     c.complete_with_tools.side_effect = RuntimeError("API down")
 
     analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
-    assert await analyzer.analyze("Acme") is None
+    report, stats = await analyzer.analyze("Acme")
+
+    assert report is None
+    # L'échec est survenu pendant la 1ère itération : elle a bien été consommée.
+    assert stats["company_iterations"] == 1
+
+
+async def test_exception_after_forced_final_keeps_saturation_stats(monkeypatch):
+    """Un échec qui a consommé les 5 itérations doit le montrer, pas repartir à 0."""
+    brave_mock = AsyncMock(return_value="- result")
+    monkeypatch.setattr(ca_module, "brave_web_search", brave_mock)
+
+    c = _client()
+    c.complete_with_tools.side_effect = [
+        _tool_response("query")
+    ] * ca_module.MAX_TOOL_ITERATIONS
+    c.complete.side_effect = RuntimeError("API down pendant le forçage")
+
+    analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
+    report, stats = await analyzer.analyze("Acme")
+
+    assert report is None
+    assert stats["company_iterations"] == ca_module.MAX_TOOL_ITERATIONS
+    assert stats["company_forced_final"] is True
 
 
 async def test_system_blocks_passed():

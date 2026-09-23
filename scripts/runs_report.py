@@ -41,15 +41,40 @@ def _quantiles(values: list[float]) -> str:
 
 
 def report(runs: list[dict]) -> None:
-    print(f"\n=== {len(runs)} runs\n")
+    lots = sorted({r["lot"] for r in runs if r.get("lot")})
+    if lots:
+        print(f"\n=== Lot : {', '.join(lots)}")
 
-    statuses = Counter(r.get("status", "?") for r in runs)
+    # Un run porteur d'un `case` est un cas de couverture (offre vide, offre
+    # géante, page hors-sujet…) délibérément aberrant : il est listé à part et
+    # exclu de tous les agrégats numériques ci-dessous, sous peine de fausser
+    # médianes de coût/latence et dispersion des scores.
+    case_runs = [r for r in runs if r.get("case") is not None]
+    regular = [r for r in runs if r.get("case") is None]
+
+    print(
+        f"\n=== {len(runs)} runs  ({len(regular)} représentatifs, {len(case_runs)} cas de couverture)\n"
+    )
+
+    statuses = Counter(r.get("status", "?") for r in regular)
     for status, count in statuses.most_common():
         print(f"  {status:<14} {count}")
 
-    ok = [r for r in runs if r.get("status") == "success"]
+    if case_runs:
+        print("\n--- Cas de couverture (hors agrégats)")
+        for r in case_runs:
+            cost = r.get("run_cost_usd")
+            cost_str = f"{cost:.4f}" if cost is not None else "?"
+            total = (r.get("durations_s") or {}).get("total")
+            total_str = f"{total:.2f}s" if total is not None else "?"
+            print(
+                f"  cas {str(r.get('case')):<8} {r.get('status', '?'):<12} "
+                f"durée {total_str:>8}   coût {cost_str}"
+            )
+
+    ok = [r for r in regular if r.get("status") == "success"]
     if not ok:
-        print("\nAucun run réussi — rien de plus à agréger.")
+        print("\nAucun run réussi (hors cas de couverture) — rien de plus à agréger.")
         return
 
     print("\n--- Latence par étape (s)")
@@ -106,6 +131,20 @@ def report(runs: list[dict]) -> None:
         hits = sum(1 for r in ok if r.get(field))
         print(f"  {field:<20} {hits}/{len(ok)}")
     print(f"  company_step         {dict(Counter(r.get('company_step') for r in ok))}")
+
+    # La boucle entreprise est l'étape la plus lourde du run : savoir si elle
+    # converge (le modèle conclut en 2-3 tours) ou si elle sature (limite
+    # atteinte puis synthèse forcée) appelle des corrections opposées.
+    searched = [r for r in ok if r.get("company_iterations")]
+    if searched:
+        iters = [r["company_iterations"] for r in searched]
+        forced = sum(1 for r in searched if r.get("company_forced_final"))
+        empty = sum(r.get("company_empty_results", 0) for r in searched)
+        queries = sum(len(r.get("company_searches") or []) for r in searched)
+        print("\n--- Boucle entreprise")
+        print(f"  itérations           {_quantiles([float(i) for i in iters])}")
+        print(f"  synthèse forcée      {forced}/{len(searched)} (limite atteinte)")
+        print(f"  recherches Brave     {queries} au total, {empty} sans résultat")
 
     sources = Counter(r.get("content_source") for r in ok)
     print(f"\n--- Source du contenu   {dict(sources)}")

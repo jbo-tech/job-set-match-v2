@@ -139,8 +139,13 @@ class Pipeline:
                 recorder.set(company_step="cached")
             else:
                 with recorder.stage("company"):
-                    company_report = await self._analyze_company(company_name)
-                recorder.set(company_step="ok" if company_report else "failed")
+                    company_report, company_stats = await self._analyze_company(
+                        company_name
+                    )
+                recorder.set(
+                    company_step="ok" if company_report else "failed",
+                    **company_stats,
+                )
 
             should_generate_letter = _should_generate_letter(
                 analysis, self.app_config.server.score_threshold
@@ -259,13 +264,23 @@ class Pipeline:
 
         return analysis_result, pdf_bytes
 
-    async def _analyze_company(self, company_name: str) -> str | None:
-        """Analyse l'entreprise (best-effort)."""
+    async def _analyze_company(self, company_name: str) -> tuple[str | None, dict]:
+        """Analyse l'entreprise (best-effort).
+
+        Retourne aussi les stats de la boucle tool-use (itérations, requêtes
+        Brave, forçage éventuel) même en cas d'échec : `CompanyAnalyzer.analyze`
+        les fournit déjà pour cette raison.
+        """
         try:
             return await self.company_analyzer.analyze(company_name)
         except Exception as e:
             logger.warning("CompanyAnalyzer échec : %s", e)
-            return None
+            return None, {
+                "company_iterations": 0,
+                "company_searches": [],
+                "company_forced_final": False,
+                "company_empty_results": 0,
+            }
 
     async def _generate_all(
         self, analysis: AnalysisResult, offer_content: str

@@ -78,3 +78,29 @@ def test_une_ecriture_impossible_ne_leve_pas(tmp_path):
     # Le journal ne doit jamais faire échouer une analyse.
     recorder = RunRecorder("https://example.com", path=tmp_path / "absent" / "runs.jsonl")
     recorder.write()
+
+
+def test_etiquette_lot_et_cas_depuis_l_environnement(tmp_path, monkeypatch):
+    """Le lot de mesure s'étiquette par l'environnement du serveur, pas par l'API."""
+    monkeypatch.setenv("JSM_RUN_LOT", "baseline-2026-09")
+    monkeypatch.setenv("JSM_RUN_CASE", "14")
+    path = tmp_path / "runs.jsonl"
+
+    RunRecorder("https://example.com", path=path).write()
+
+    (record,) = _read(path)
+    assert record["lot"] == "baseline-2026-09"
+    assert record["case"] == "14"
+
+
+def test_sans_environnement_les_champs_sont_absents(tmp_path, monkeypatch):
+    """Absent plutôt que `null` : un run ordinaire ne porte pas de marqueur de lot."""
+    monkeypatch.delenv("JSM_RUN_LOT", raising=False)
+    monkeypatch.delenv("JSM_RUN_CASE", raising=False)
+    path = tmp_path / "runs.jsonl"
+
+    RunRecorder("https://example.com", path=path).write()
+
+    (record,) = _read(path)
+    assert "lot" not in record
+    assert "case" not in record
