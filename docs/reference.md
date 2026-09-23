@@ -17,7 +17,7 @@ par le code aujourd'hui. Liste = ta to-do d'arbitrage.
 | **D9** | **Choix non tracé (structurant)** | La **porte de génération est inerte par défaut** : `score_threshold: 0.0` → `_should_generate_letter` ne regarde que `decision`, un booléen que le LLM s'attribue lui-même à partir d'un seuil de 7.1 **codé en dur dans le prompt**. Le seuil de config et le seuil du prompt vivent à deux endroits sans se parler. | [`app/prompts/analysis.py:70`](../app/prompts/analysis.py), `config.yaml` (`server.score_threshold`), `app/pipeline.py:347` | Le lot de référence tranchera : si `chanceRating` se tasse entre 7 et 8, la porte ne filtre rien. Remonter le seuil dans la config et le retirer du prompt ? |
 | Dette | **Chaîne réelle vérifiable seulement à la main** | Plugin, LLM, Brave, Playwright et vault ne sont couverts que par des mocks ; aucun run réel validé à ce jour (0/8 chemins prouvés). Étapes : [baseline.md](./baseline.md). | [`docs/baseline.md`](./baseline.md) | Dérouler le protocole. |
 | Dette | **Code mort** | `app/prompts/context.py` (77 lignes, `CONTEXT_PROMPT`) n'est **référencé nulle part** : absent de `app/prompts/__init__.py`, jamais importé, jamais chargé par `PromptLoader` (dont les fallbacks sont analysis/company/generation/outreach). | `app/prompts/context.py` | Supprimer, ou le brancher s'il avait un usage prévu ? |
-| Dette | Lint | 7 constats `ruff`, tous auto-corrigibles : import inutilisé `prompt_loader.py:13`, 5 dans 3 fichiers de tests (`test_llm`, `test_obsidian_writer`, `test_pipeline` ×3), 1 f-string sans placeholder (`test_content_fetcher.py:308`). | `uv run ruff check app/ scripts/ tests/` | `ruff check --fix` (aucun risque), ou laisser ? |
+| Dette | Lint | 4 constats `ruff`, tous auto-corrigibles : imports inutilisés `prompt_loader.py:13`, `test_llm.py:14`, `test_obsidian_writer.py:6`, 1 f-string sans placeholder (`test_content_fetcher.py:308`). Les 3 de `test_pipeline.py` ont disparu en même temps que le lot « boucle entreprise ». | `uv run ruff check app/ scripts/ tests/` | `ruff check --fix` (aucun risque), ou laisser ? |
 | Dette | Journal non borné | `runs.jsonl` grossit indéfiniment (une ligne par analyse). `jobsetmatch.log` a un `RotatingFileHandler` (5 Mo × 3), pas le journal de run. | `app/utils/run_log.py` | Sans objet à court terme (quelques lignes/semaine) ; à revoir si le volume monte. |
 
 **Corrigé depuis la passe précédente** : D7 décrivait un import en double ; il
@@ -89,7 +89,9 @@ l'ordre : répartition des `status` ; **latence par étape**, triée par médian
 décroissante (l'étape la plus lourde en tête — celle à instrumenter plus finement) ;
 coût analyse seule vs run complet ; dispersion des scores + écart-type ; contrat
 verbatim par champ avec les 10 premiers `misses` lisibles ; taux de réussite des
-étapes best-effort ; répartition `content_source`. Aucun appel réseau, aucun coût.
+étapes best-effort, **boucle entreprise** (itérations, synthèse forcée,
+recherches sans résultat) ; répartition `content_source`. Les cas de couverture
+(`case`) sont listés séparément, hors agrégats. Aucun appel réseau, aucun coût.
 
 ### Orchestrateur (`app/pipeline.py`)
 
@@ -121,7 +123,7 @@ verbatim par champ avec les 10 premiers `misses` lisibles ; taux de réussite de
 | Service | Méthode publique | Comportement / gotcha |
 |---|---|---|
 | `OfferAnalyzer` | `analyze(content, url) -> AnalysisResult` | Un appel LLM → JSON structuré. Lève `AnalysisError` si parsing/échec → **fait échouer le pipeline**. |
-| `CompanyAnalyzer` | `analyze(company_name) -> str \| None` | Boucle tool-use (`MAX_TOOL_ITERATIONS=5`) + Brave Search. Si la limite est atteinte, **appel final sans tools** pour forcer une synthèse (décision dédiée). Candidat n°1 au temps de run : jusqu'à 5 × (1 appel Brave + 1 appel LLM). |
+| `CompanyAnalyzer` | `analyze(company_name) -> tuple[str \| None, dict]` | Boucle tool-use (`MAX_TOOL_ITERATIONS=5`) + Brave Search. Si la limite est atteinte, **appel final sans tools** pour forcer une synthèse (décision dédiée). Candidat n°1 au temps de run : jusqu'à 5 × (1 appel Brave + 1 appel LLM). Retourne **aussi** les stats de la boucle (itérations, requêtes, forçage, résultats vides), y compris en échec — un échec ayant consommé 5 itérations est précisément ce qu'on veut voir. |
 | `CoverLetterGenerator` | `generate(analysis, offer_content) -> str` | Best-effort dans le pipeline. `max_tokens=llm.max_tokens` (8192). |
 | `OutreachGenerator` | `generate(analysis, offer_content) -> OutreachResult` | Accroche LinkedIn + email + suggestions CV. `max_tokens=llm.max_tokens_outreach` (4096, clé config dédiée). |
 | `ContentFetcher` | `fetch_clean_text(url) -> str \| None` ; `capture_pdf(url) -> bytes \| None` | Anti-SSRF : `_validate_url` par **saut** (httpx `follow_redirects=False`, `MAX_REDIRECTS=5`) ; Playwright filtré par `_guard_route`. Limite DNS rebinding assumée. Browser Playwright lazy + persistant ; honore `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (Chromium système) si défini. |
@@ -149,9 +151,17 @@ Surchargeable par le paramètre `path` — les tests s'appuient sur un fixture
 Champs de la ligne : `ts`, `url`, `status`, `error`, `refresh`, `prompt_version`,
 `model`, `temperature`, `content_chars_in`, `content_chars_used`, `content_source`
 (`plugin|fetch`), `analysis_cost_usd`, `run_cost_usd`, `company_name`, `position`,
-`vault_path`, `company_step` (`cached|ok|failed`), `pdf_captured`,
-`letter_generated`, `outreach_generated`, `gate_passed`, `scores`, `verbatim`,
-`durations_s`.
+`vault_path`, `company_step` (`cached|ok|failed`), `company_iterations`,
+`company_searches` (les requêtes Brave en clair), `company_forced_final`,
+`company_empty_results`, `pdf_captured`, `letter_generated`,
+`outreach_generated`, `gate_passed`, `scores`, `verbatim`, `durations_s`.
+
+Deux champs facultatifs d'étiquetage, lus dans l'environnement du serveur au
+moment d'écrire la ligne (absents si les variables ne sont pas définies) :
+`lot` (`JSM_RUN_LOT`) et `case` (`JSM_RUN_CASE`). Un run portant un `case` est
+un **cas de couverture** — délibérément aberrant — que `runs_report.py` liste à
+part et exclut de tous les agrégats. Pas de flag CLI ni de champ API : le plugin
+comme le CLI passent par le même serveur, déjà lancé avec son environnement.
 
 **`check_items(items, source) -> dict`** — le check déterministe. Retourne
 `{n, exact, coverage, misses, min_coverage}` :
