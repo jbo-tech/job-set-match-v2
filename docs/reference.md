@@ -70,10 +70,17 @@ plugin ; testé dans `tests/test_auth.py`). Les `OPTIONS` (préflight CORS) et l
 ### Point d'entrée CLI (`python -m app.main`)
 
 ```
+python -m app.main --serve [--reload]
 python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]
 echo "contenu" | python -m app.main <URL>
 ```
+- `--serve` lance uvicorn sur `server.host` / `server.port` de `config.yaml`. Les
+  deux modes sont exclusifs : un argument positionnel avec `--serve` sort en
+  erreur. Lancer via le client `uvicorn` **ignore** ces deux clés — c'est
+  l'échappatoire assumée pour forcer un port (`--port 8010`).
 - Sans fichier → lit stdin. Contenu tronqué à `MAX_CLI_CONTENT` (50 000).
+- Fichier d'offre introuvable, répertoire au lieu d'un fichier ou fichier
+  illisible → une ligne sur stderr et code 1 (pas de trace d'exception).
 - `--temperature` n'affecte que la **génération** (lettre) : il copie l'`AppConfig`
   en profondeur pour ne pas polluer le cache `lru_cache` (décision « Pipeline
   accepte `app_config` optionnel »).
@@ -218,7 +225,7 @@ Métier — le fichier actif est **`~/.config/jobset-match/config.yaml`** (et no
 | `llm` | `max_tokens` | 8192 par défaut (offer/company/lettre). |
 | `llm` | `max_tokens_outreach` | 4096 par défaut (sorties courtes : accroche + email). |
 | `server` | `score_threshold` | Seuil sur `chanceRating` (**échelle 1-10**, cf. `prompts/analysis.py`). `0.0` = toujours générer. ⚠ D9. |
-| `server` | `host`, `port` | Bind serveur (défaut `127.0.0.1:8000`). |
+| `server` | `host`, `port` | Bind serveur (défaut `127.0.0.1:8000`), lus par `python -m app.main --serve`. Le client `uvicorn` ne les lit pas. |
 
 **Résolution** : `LLMModelsConfig.resolve(service)` → override ou `default`.
 `get_app_config()` est en `lru_cache` ; le mode CLI le copie pour l'override de

@@ -11,7 +11,8 @@
 ## Commands
 ```bash
 cp config.example.yaml ~/.config/jobset-match/config.yaml   # config métier (ou ./install.sh)
-uv run uvicorn app.main:app --reload        # dev server (port 8000)
+uv run python -m app.main --serve [--reload] # dev server (host/port depuis config.yaml)
+uv run uvicorn app.main:app --reload --port 8010  # echappatoire : port force, config ignoree
 ./install.sh                                 # setup complet (idempotent)
 uv run pytest                                # tests (174 tests)
 uv run python -m app.main <URL> [fichier] [--refresh] [--temperature 0.5]  # mode CLI

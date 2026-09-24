@@ -49,7 +49,14 @@ $EDITOR .env
 ### Serveur (pour le plugin Firefox)
 
 ```bash
-uv run uvicorn app.main:app --reload
+uv run python -m app.main --serve --reload
+```
+
+Lit `server.host` et `server.port` depuis `config.yaml`. Pour forcer un port sans
+toucher a la config (port occupe, essai ponctuel), l'echappatoire reste :
+
+```bash
+uv run uvicorn app.main:app --reload --port 8010
 ```
 
 ### CLI
@@ -180,7 +187,7 @@ If you already have this file from another project (llm-sparring, claude-code-x)
 | `llm` | `max_tokens` | Tokens max par reponse LLM | `8192` |
 | `llm` | `max_tokens_outreach` | Tokens max pour l'outreach (sorties courtes) | `4096` |
 | `server` | `score_threshold` | Seuil `chanceRating` (1-10) pour generer la lettre. `0.0` = toujours | `0.0` |
-| `server` | `host` / `port` | Bind serveur | `127.0.0.1:8000` |
+| `server` | `host` / `port` | Bind serveur, lu par `--serve` (le client `uvicorn` les ignore) | `127.0.0.1:8000` |
 
 #### Modeles multi-provider
 
