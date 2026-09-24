@@ -1,11 +1,12 @@
 """Configuration centralisée — secrets via .env, métier via config.yaml."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.vault_layout import VaultLayout
@@ -16,8 +17,39 @@ load_dotenv(_CENTRAL_KEYS)
 load_dotenv(_LOCAL_ENV, override=True)
 
 
+class ProviderConfig(BaseModel):
+    """Provider compatible OpenAI déclaré dans config.yaml.
+
+    Sert les passerelles (OpenRouter, opencode) et les serveurs locaux : ce sont
+    les seuls cas où l'adresse de l'API ne peut pas être déduite du nom du
+    modèle. La clé n'est jamais écrite ici — seul le **nom** de la variable
+    d'environnement qui la porte l'est (`.env` ou le magasin central).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str
+    api_key_env: str
+
+    @field_validator("base_url")
+    @classmethod
+    def _http_url(cls, v: str) -> str:
+        if not v.startswith(("http://", "https://")):
+            raise ValueError(f"base_url doit commencer par http:// ou https:// : {v!r}")
+        return v
+
+    @field_validator("api_key_env")
+    @classmethod
+    def _non_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("api_key_env est obligatoire : nommer la variable qui porte la clé")
+        return v
+
+
 class LLMModelsConfig(BaseModel):
     """Mapping modèles par service."""
+
+    model_config = ConfigDict(extra="forbid")
 
     default: str = "claude-sonnet-4-20250514"
     analysis: str = ""
@@ -34,7 +66,12 @@ class LLMModelsConfig(BaseModel):
 class LLMConfig(BaseModel):
     """Paramètres LLM (modèles, températures, limites)."""
 
+    model_config = ConfigDict(extra="forbid")
+
     models: LLMModelsConfig = Field(default_factory=LLMModelsConfig)
+    # Providers déclarés par l'utilisateur, en plus des préfixes connus du
+    # factory. Un modèle s'y rattache par son préfixe : `openrouter/gpt-4o`.
+    providers: dict[str, ProviderConfig] = Field(default_factory=dict)
     temperatures: dict[str, float] = Field(
         default_factory=lambda: {
             "analysis": 0.2,
@@ -50,6 +87,8 @@ class LLMConfig(BaseModel):
 class ServerConfig(BaseModel):
     """Paramètres serveur et métier."""
 
+    model_config = ConfigDict(extra="forbid")
+
     score_threshold: float = 0.0
     host: str = "127.0.0.1"
     port: int = 8000
@@ -60,7 +99,15 @@ _CONFIG_DIR = Path.home() / ".config" / "jobset-match"
 
 
 class AppConfig(BaseModel):
-    """Configuration métier unique lue depuis ~/.config/jobset-match/config.yaml."""
+    """Configuration métier unique lue depuis ~/.config/jobset-match/config.yaml.
+
+    `extra="forbid"` de bout en bout : une clé inconnue (faute de frappe, champ
+    ajouté à la main mais jamais câblé) fait échouer le démarrage au lieu d'être
+    acceptée puis ignorée. Une config silencieusement jetée est une édition
+    humaine transformée en non-événement.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     vault: VaultLayout
     llm: LLMConfig = Field(default_factory=LLMConfig)
@@ -122,6 +169,20 @@ def load_app_config(yaml_path: Path | str | None = None) -> AppConfig:
     if raw is None:
         raise ValueError(f"config.yaml vide : {path.resolve()}")
     return AppConfig(**raw)
+
+
+def resolve_api_keys(settings: Settings, llm: LLMConfig) -> dict[str, str]:
+    """Clés par provider : les providers intégrés + ceux déclarés dans config.yaml.
+
+    Les deux fichiers d'environnement (magasin central puis `.env`) sont déjà
+    chargés à l'import, donc `api_key_env` se lit dans `os.environ`.
+    """
+    keys = dict(settings.api_keys)
+    for name, provider in llm.providers.items():
+        value = os.environ.get(provider.api_key_env, "")
+        if value:
+            keys[name] = value
+    return keys
 
 
 @lru_cache

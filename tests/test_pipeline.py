@@ -72,7 +72,8 @@ def pipeline(monkeypatch, app_config):
     )
 
     monkeypatch.setattr(
-        "app.pipeline.create_llm_client", lambda model, keys: _mock_llm_client()
+        "app.pipeline.create_llm_client",
+        lambda model, keys, providers=None: _mock_llm_client(),
     )
     monkeypatch.setattr(
         "app.pipeline.PromptLoader",

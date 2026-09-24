@@ -43,6 +43,25 @@ llm:
   #   gemini*            → Google         (ex: gemini-2.5-flash, gemini-2.5-pro)
   # La clé API correspondante doit être renseignée dans .env (ex: OPENAI_API_KEY, MISTRAL_API_KEY…).
   # Chaque service peut être vide ("") → fallback sur le modèle "default".
+
+  # Providers supplémentaires — pour tout ce dont l'adresse d'API ne se devine
+  # pas au nom du modèle : passerelle (OpenRouter, opencode) ou serveur local.
+  # L'API doit être compatible OpenAI (/v1/chat/completions).
+  # La clé n'est jamais écrite ici : on nomme la variable qui la porte.
+  # Un modèle s'y rattache par le préfixe `<nom>/` ; un provider déclaré ici
+  # l'emporte sur les préfixes intégrés ci-dessus.
+  # providers:
+  #   openrouter:
+  #     base_url: https://openrouter.ai/api/v1
+  #     api_key_env: OPENROUTER_API_KEY
+  #   opencode:
+  #     base_url: http://127.0.0.1:4096/v1
+  #     api_key_env: OPENCODE_API_KEY
+  #
+  # Puis, dans models ci-dessous :
+  #   generation: openrouter/anthropic/claude-sonnet-4
+  # (seul le préfixe `openrouter/` est retiré — le reste part tel quel.)
+
   models:
     default: claude-sonnet-4-20250514
     analysis: ""

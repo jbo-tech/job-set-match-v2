@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.config import ProviderConfig
 from app.llm.anthropic_client import AnthropicLLMClient, _to_llm_response
 from app.llm.factory import create_llm_client
 from app.llm.openai_client import OpenAILLMClient
@@ -394,6 +395,58 @@ class TestFactory:
             create_llm_client("llama-local", {"anthropic": "key"})
 
 
+class TestDeclaredProviders:
+    """Providers déclarés dans config.yaml : passerelles et serveurs locaux."""
+
+    @staticmethod
+    def _providers() -> dict[str, ProviderConfig]:
+        return {
+            "openrouter": ProviderConfig(
+                base_url="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY"
+            )
+        }
+
+    def test_declared_provider_routes_on_its_prefix(self):
+        with patch("app.llm.factory.OpenAILLMClient") as mock:
+            create_llm_client(
+                "openrouter/anthropic/claude-sonnet-4",
+                {"openrouter": "key"},
+                self._providers(),
+            )
+            # Seul le préfixe du provider est retiré : le reste est l'ID du modèle
+            # tel que la passerelle l'attend, barres obliques comprises.
+            mock.assert_called_once_with(
+                api_key="key",
+                model="anthropic/claude-sonnet-4",
+                base_url="https://openrouter.ai/api/v1",
+            )
+
+    def test_declared_provider_wins_over_builtin_prefix(self):
+        """Déclarer `gemini` route vers la passerelle, pas vers Google."""
+        providers = {
+            "gemini": ProviderConfig(base_url="http://127.0.0.1:4096/v1", api_key_env="LOCAL_KEY")
+        }
+        with patch("app.llm.factory.OpenAILLMClient") as mock:
+            create_llm_client("gemini/2.5-flash", {"gemini": "key"}, providers)
+            mock.assert_called_once_with(
+                api_key="key", model="2.5-flash", base_url="http://127.0.0.1:4096/v1"
+            )
+
+    def test_missing_key_names_the_env_var(self):
+        """Le message doit dire quelle variable définir, pas seulement qu'il manque une clé."""
+        with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
+            create_llm_client("openrouter/gpt-4o", {}, self._providers())
+
+    def test_unknown_model_lists_declared_prefixes(self):
+        with pytest.raises(ValueError, match="openrouter/"):
+            create_llm_client("inconnu-42", {"anthropic": "key"}, self._providers())
+
+    def test_builtin_prefixes_still_work_alongside(self):
+        with patch("app.llm.factory.AnthropicLLMClient") as mock:
+            create_llm_client("claude-sonnet-4", {"anthropic": "key"}, self._providers())
+            mock.assert_called_once_with(api_key="key", model="claude-sonnet-4")
+
+
 # ═══════════════════════════════════════════════════════════════ Config helpers
 
 class TestConfigHelpers:
@@ -422,3 +475,56 @@ class TestConfigHelpers:
         assert keys["anthropic"] == "anth-key"
         assert keys["openai"] == "oai-key"
         assert "mistral" not in keys
+
+    def test_unknown_key_is_rejected(self):
+        """Une clé inconnue doit faire échouer le chargement, pas être ignorée.
+
+        C'est le cas `OBSIDIAN_VAULT_PATH` : documentée, éditée, jamais lue.
+        """
+        from pydantic import ValidationError
+
+        from app.config import LLMConfig
+
+        with pytest.raises(ValidationError, match="max_token"):
+            LLMConfig(max_token=4096)  # faute de frappe : max_tokens
+
+    def test_declared_provider_key_comes_from_its_env_var(self, monkeypatch):
+        from app.config import LLMConfig, ProviderConfig, Settings, resolve_api_keys
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+        settings = Settings(anthropic_api_key="anth-key", auth_token="tok")
+        llm = LLMConfig(
+            providers={
+                "openrouter": ProviderConfig(
+                    base_url="https://openrouter.ai/api/v1",
+                    api_key_env="OPENROUTER_API_KEY",
+                )
+            }
+        )
+
+        keys = resolve_api_keys(settings, llm)
+
+        assert keys["openrouter"] == "or-key"
+        assert keys["anthropic"] == "anth-key"
+
+    def test_declared_provider_without_key_is_left_out(self, monkeypatch):
+        """Clé absente → le factory lèvera en nommant la variable, pas ici."""
+        from app.config import LLMConfig, ProviderConfig, Settings, resolve_api_keys
+
+        monkeypatch.delenv("ABSENTE", raising=False)
+        settings = Settings(anthropic_api_key="anth-key", auth_token="tok")
+        llm = LLMConfig(
+            providers={
+                "local": ProviderConfig(base_url="http://127.0.0.1:4096/v1", api_key_env="ABSENTE")
+            }
+        )
+
+        assert "local" not in resolve_api_keys(settings, llm)
+
+    def test_provider_base_url_must_be_http(self):
+        from pydantic import ValidationError
+
+        from app.config import ProviderConfig
+
+        with pytest.raises(ValidationError, match="http"):
+            ProviderConfig(base_url="openrouter.ai/api/v1", api_key_env="K")

@@ -14,7 +14,7 @@
 import asyncio
 import logging
 
-from app.config import AppConfig, Settings, get_app_config
+from app.config import AppConfig, Settings, get_app_config, resolve_api_keys
 from app.llm import create_llm_client
 from app.models import AnalysisResult, AnalyzeRequest, AnalyzeResponse
 from app.services.company_analyzer import CompanyAnalyzer
@@ -46,12 +46,16 @@ class Pipeline:
         self.doc_loader = DocumentLoader(self.vault_layout)
         self.prompt_loader = PromptLoader(self.vault_layout)
 
-        api_keys = settings.api_keys
         llm = self.app_config.llm
+        api_keys = resolve_api_keys(settings, llm)
 
-        analysis_client = create_llm_client(llm.models.resolve("analysis"), api_keys)
-        company_client = create_llm_client(llm.models.resolve("company"), api_keys)
-        generation_client = create_llm_client(llm.models.resolve("generation"), api_keys)
+        analysis_client = create_llm_client(
+            llm.models.resolve("analysis"), api_keys, llm.providers
+        )
+        company_client = create_llm_client(llm.models.resolve("company"), api_keys, llm.providers)
+        generation_client = create_llm_client(
+            llm.models.resolve("generation"), api_keys, llm.providers
+        )
 
         analysis_prompt = self.prompt_loader.load("analysis")
         analysis_temperature = llm.temperatures.get("analysis", 0.2)
