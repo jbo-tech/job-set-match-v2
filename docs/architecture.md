@@ -8,7 +8,7 @@ generated_on: 2026-09-18
 > Documentation d'orientation (carte du système). Pour l'installation et l'usage,
 > voir le [README](../README.md). Pour le référentiel détaillé + les écarts à
 > arbitrer, voir [reference.md](./reference.md). Pour le protocole de vérification
-> manuelle (E2E réel) et la baseline mesurée, voir [baseline.md](./baseline.md).
+> manuelle (E2E réel) et la baseline mesurée, voir [test-protocol.md](./test-protocol.md).
 
 ## Quoi & pourquoi
 

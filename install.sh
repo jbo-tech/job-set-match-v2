@@ -51,7 +51,7 @@ fi
 if [ ! -f "$REPO_DIR/.env" ]; then
     cp "$REPO_DIR/.env.example" "$REPO_DIR/.env"
     chmod 600 "$REPO_DIR/.env"
-    echo "Created $REPO_DIR/.env — set AUTH_TOKEN and OBSIDIAN_VAULT_PATH."
+    echo "Created $REPO_DIR/.env — set AUTH_TOKEN."
 else
     # Fix permissions if too open
     perms=$(stat -c "%a" "$REPO_DIR/.env" 2>/dev/null || stat -f "%Lp" "$REPO_DIR/.env")
@@ -124,6 +124,6 @@ echo "  Env:     $REPO_DIR/.env"
 echo
 echo "Next:"
 echo "  1. Edit $CONFIG_DIR/config.yaml (vault paths, model choices)"
-echo "  2. Edit $REPO_DIR/.env (AUTH_TOKEN, OBSIDIAN_VAULT_PATH)"
+echo "  2. Edit $REPO_DIR/.env (AUTH_TOKEN)"
 echo "  3. Edit $KEYS_DIR/providers.env (API keys — if not done already)"
 echo "  4. uv run uvicorn app.main:app --reload"

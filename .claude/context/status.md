@@ -4,7 +4,7 @@
 Outil personnel de veille emploi : capture d'offre depuis Firefox → analyse Claude (offre + entreprise + profil) → dossier structuré dans vault Obsidian → dashboard via Obsidian Bases.
 
 ## Focus actuel
-Instrumentation posee et docs d'orientation regenerees. **Prochaine etape = le lot de reference** : suivre `docs/baseline.md` (etapes 0 a 5), 10-15 offres reelles, puis remplir la section « Resultats ». Discipline tenue du protocole : **mesurer et documenter, ne rien corriger pendant le lot**. Premier arbitrage qui en dependra : **D9** (la porte de generation est inerte par defaut).
+Instrumentation posee et docs d'orientation regenerees. **Prochaine etape = le lot de reference** : suivre `docs/test-protocol.md` (etapes 0 a 5), 10-15 offres reelles, puis remplir la section « Resultats ». Discipline tenue du protocole : **mesurer et documenter, ne rien corriger pendant le lot**. Premier arbitrage qui en dependra : **D9** (la porte de generation est inerte par defaut).
 
 ## Log
 

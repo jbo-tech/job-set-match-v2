@@ -134,14 +134,14 @@ uv run python scripts/runs_report.py autre.jsonl # ou un autre journal
 ```
 
 Le protocole de test grandeur nature et la baseline mesuree vivent dans
-[`docs/baseline.md`](docs/baseline.md).
+[`docs/test-protocol.md`](docs/test-protocol.md).
 
 ## Configuration
 
 Three layers, loaded in order (later overrides earlier):
 
 1. **`~/.config/llm-provider-keys/providers.env`** — LLM provider API keys (shared across projects)
-2. **`.env`** (project root) — project-specific secrets only (AUTH_TOKEN, OBSIDIAN_VAULT_PATH)
+2. **`.env`** (project root) — project-specific secrets only (AUTH_TOKEN)
 3. **`~/.config/jobset-match/config.yaml`** — business config (vault layout, models, server)
 
 ### `.env` — project-specific secrets
@@ -149,7 +149,6 @@ Three layers, loaded in order (later overrides earlier):
 | Variable | Description | Defaut |
 |----------|-------------|--------|
 | `AUTH_TOKEN` | Token d'authentification pour le plugin | *requis* |
-| `OBSIDIAN_VAULT_PATH` | Chemin absolu vers le vault Obsidian | *requis* |
 
 ### `~/.config/llm-provider-keys/providers.env` — API keys
 
@@ -264,7 +263,7 @@ plugin/                       # Extension Firefox Manifest V3
     popup.css                 # Styles du popup
 
 tests/                        # pytest + pytest-asyncio
-docs/                         # architecture.md, reference.md, baseline.md (protocole E2E)
+docs/                         # architecture.md, reference.md, test-protocol.md (protocole E2E)
 config.example.yaml           # Modele de config metier (le fichier actif vit dans ~/.config/jobset-match/)
 runs.jsonl                    # Journal de run (genere, git-ignore)
 pyproject.toml                # Dependances et config projet (uv/hatch)
