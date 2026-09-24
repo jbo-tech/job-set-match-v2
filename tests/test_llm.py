@@ -12,7 +12,6 @@ from app.llm.factory import create_llm_client
 from app.llm.openai_client import OpenAILLMClient
 from app.llm.openai_client import _to_llm_response as _oai_to_llm_response
 from app.llm.protocol import (
-    LLMClient,
     LLMResponse,
     ToolCall,
     ToolDefinition,

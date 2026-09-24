@@ -305,7 +305,7 @@ def _patch_dns(monkeypatch, ip: str):
 async def test_validate_url_blocks_private_ips(monkeypatch, ip):
     _patch_dns(monkeypatch, ip)
     with pytest.raises(ValueError, match="Adresse interdite"):
-        await _validate_url(f"https://evil.example.com/path")
+        await _validate_url("https://evil.example.com/path")
 
 
 async def test_validate_url_allows_public(monkeypatch):

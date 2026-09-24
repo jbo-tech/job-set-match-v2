@@ -3,7 +3,6 @@
 from datetime import date
 from pathlib import Path
 
-import pytest
 import yaml
 
 from app.models import (
