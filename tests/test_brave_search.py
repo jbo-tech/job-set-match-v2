@@ -1,9 +1,65 @@
-"""Tests pour brave_web_search (mock httpx)."""
+"""Tests pour brave_web_search (mock httpx) et l'espacement des appels."""
+
+import asyncio
 
 import httpx
 import pytest
 
+from app.services import brave_search
 from app.services.brave_search import BraveSearchError, brave_web_search
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter_state():
+    """Réinitialise l'état module (horodatage + verrou) entre chaque test.
+
+    Sans ça, l'ordre d'exécution des tests deviendrait significatif : un test
+    précédent laisserait un horodatage récent qui ferait attendre le suivant.
+    """
+    brave_search._last_call_monotonic = None
+    brave_search._rate_limit_lock = asyncio.Lock()
+    yield
+    brave_search._last_call_monotonic = None
+    brave_search._rate_limit_lock = asyncio.Lock()
+
+
+class _FakeClock:
+    """Horloge monotone contrôlable manuellement par les tests."""
+
+    def __init__(self, start: float = 0.0) -> None:
+        self.now = start
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def advance(self, delta: float) -> None:
+        self.now += delta
+
+
+@pytest.fixture
+def fake_clock(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(brave_search.time, "monotonic", clock.monotonic)
+    return clock
+
+
+@pytest.fixture
+def sleep_calls(monkeypatch, fake_clock):
+    """Remplace asyncio.sleep : n'attend jamais réellement, avance l'horloge factice.
+
+    Un vrai `sleep(0)` est conservé pour forcer un point de suspension réel et
+    permettre l'entrelacement des tâches dans le test de concurrence.
+    """
+    calls: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(duration: float) -> None:
+        calls.append(duration)
+        fake_clock.advance(duration)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    return calls
 
 
 class _MockResponse:
@@ -14,7 +70,9 @@ class _MockResponse:
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
             raise httpx.HTTPStatusError(
-                "error", request=httpx.Request("GET", "https://x"), response=self  # type: ignore[arg-type]
+                "error",
+                request=httpx.Request("GET", "https://x"),
+                response=self,  # type: ignore[arg-type]
             )
 
     def json(self) -> dict:
@@ -22,7 +80,9 @@ class _MockResponse:
 
 
 class _MockAsyncClient:
-    def __init__(self, response: _MockResponse | None = None, raise_exc: Exception | None = None):
+    def __init__(
+        self, response: _MockResponse | None = None, raise_exc: Exception | None = None
+    ):
         self._response = response
         self._raise = raise_exc
 
@@ -42,8 +102,16 @@ async def test_brave_search_formats_results(monkeypatch):
     payload = {
         "web": {
             "results": [
-                {"title": "Acme Corp", "description": "Leader du widget", "url": "https://acme.example"},
-                {"title": "Acme Jobs", "description": "Carrières chez Acme", "url": "https://acme.example/jobs"},
+                {
+                    "title": "Acme Corp",
+                    "description": "Leader du widget",
+                    "url": "https://acme.example",
+                },
+                {
+                    "title": "Acme Jobs",
+                    "description": "Carrières chez Acme",
+                    "url": "https://acme.example/jobs",
+                },
             ]
         }
     }
@@ -103,3 +171,39 @@ async def test_brave_search_respects_count(monkeypatch):
     result = await brave_web_search("test", api_key="fake-key", count=3)
     # 3 lignes attendues
     assert result.count("\n") == 2
+
+
+async def test_rate_limiter_spaces_successive_calls(fake_clock, sleep_calls):
+    await brave_search._wait_for_rate_limit()
+    assert sleep_calls == []
+
+    fake_clock.advance(0.2)  # deuxième appel quasi immédiat après le premier
+    await brave_search._wait_for_rate_limit()
+
+    assert len(sleep_calls) == 1
+    assert sleep_calls[0] == pytest.approx(brave_search.MIN_INTERVAL_S - 0.2)
+
+
+async def test_rate_limiter_first_call_never_waits(fake_clock, sleep_calls):
+    fake_clock.advance(
+        10_000_000.0
+    )  # horloge très en avance, mais pas d'appel précédent
+    await brave_search._wait_for_rate_limit()
+    assert sleep_calls == []
+
+
+async def test_rate_limiter_spaces_concurrent_calls(fake_clock, sleep_calls):
+    await (
+        brave_search._wait_for_rate_limit()
+    )  # établit un premier horodatage, sans attente
+    assert sleep_calls == []
+
+    await asyncio.gather(
+        brave_search._wait_for_rate_limit(),
+        brave_search._wait_for_rate_limit(),
+    )
+
+    assert len(sleep_calls) == 2
+    assert all(
+        delay == pytest.approx(brave_search.MIN_INTERVAL_S) for delay in sleep_calls
+    )

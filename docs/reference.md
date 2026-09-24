@@ -136,7 +136,7 @@ recherches sans résultat) ; répartition `content_source`. Les cas de couvertur
 | `ContentFetcher` | `fetch_clean_text(url) -> str \| None` ; `capture_pdf(url) -> bytes \| None` | Anti-SSRF : `_validate_url` par **saut** (httpx `follow_redirects=False`, `MAX_REDIRECTS=5`) ; Playwright filtré par `_guard_route`. Limite DNS rebinding assumée. Browser Playwright lazy + persistant ; honore `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (Chromium système) si défini. |
 | `DocumentLoader` | `load() -> dict[str,str]` | Charge les docs perso du vault (glob), produit des blocs système ; honore le flag `cache` par doc. |
 | `ObsidianWriter` | `write(..., analysis_meta=None) -> Path` ; `company_exists` ; `url_already_analyzed` | Slug `Entreprise - Poste - Date` ; suffixe hash si `unknown`. `ensure_within` garde-fou path traversal. `analysis_meta` (optionnel) → écrit `prompt_version`/`model`/`temperature`/`cost_usd` au frontmatter `.analyse.md` (attribution, cf. ci-dessous). |
-| `BraveSearch` | (outil du CompanyAnalyzer) | Client REST httpx ; `BraveSearchError`. Désactivé si `BRAVE_API_KEY` vide. |
+| `BraveSearch` | (outil du CompanyAnalyzer) | Client REST httpx ; `BraveSearchError`. Désactivé si `BRAVE_API_KEY` vide. Émissions espacées d'au moins `MIN_INTERVAL_S` (1,1 s) : le plan gratuit tolère ~1 req/s, et deux recherches de la même itération partaient à 1 ms d'intervalle → `429`. Pas de reprise : un 429 remonte tel quel. |
 | `PromptLoader` | `load(key) -> str` | Vault (override) sinon constante Python. Fallbacks disponibles : `analysis`, `company`, `generation`, `outreach` — **pas** `context` (cf. code mort). En pratique : constantes Python (section `prompts` vide). |
 
 ### Couche mesure (`app/utils/run_log.py`, `app/utils/verbatim.py`)
