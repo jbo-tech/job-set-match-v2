@@ -1,0 +1,94 @@
+"""Tests pour le mode CLI de app.main : dispatch --serve et erreurs de lecture fichier."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from app import main as app_main
+
+
+def test_serve_calls_uvicorn_run_with_config_host_port(monkeypatch, app_config):
+    """--serve lit server.host/port depuis la config et les passe à uvicorn.run."""
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    run_mock = MagicMock()
+    monkeypatch.setattr(app_main.uvicorn, "run", run_mock)
+
+    app_main._parse_and_dispatch(["--serve"])
+
+    run_mock.assert_called_once_with(
+        "app.main:app",
+        host=app_config.server.host,
+        port=app_config.server.port,
+        reload=False,
+    )
+
+
+def test_serve_with_reload_passes_reload_true(monkeypatch, app_config):
+    """--serve --reload transmet reload=True à uvicorn.run."""
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    run_mock = MagicMock()
+    monkeypatch.setattr(app_main.uvicorn, "run", run_mock)
+
+    app_main._parse_and_dispatch(["--serve", "--reload"])
+
+    assert run_mock.call_args.kwargs["reload"] is True
+
+
+def test_reload_alone_is_ignored_in_analysis_mode(monkeypatch):
+    """Sans --serve, --reload est ignoré : le mode analyse démarre normalement."""
+    called_with = {}
+
+    async def fake_cli_main(url, content_path, *, refresh=False, temperature=None):
+        called_with["url"] = url
+        called_with["refresh"] = refresh
+
+    monkeypatch.setattr(app_main, "_cli_main", fake_cli_main)
+
+    app_main._parse_and_dispatch(["--reload", "https://example.com/job"])
+
+    assert called_with == {"url": "https://example.com/job", "refresh": False}
+
+
+def test_serve_with_positional_argument_exits_with_error(capsys):
+    """--serve avec un argument positionnel est rejeté (exclusif du mode analyse)."""
+    with pytest.raises(SystemExit) as exc_info:
+        app_main._parse_and_dispatch(["--serve", "https://example.com/job"])
+
+    assert exc_info.value.code == 1
+    assert "--serve" in capsys.readouterr().err
+
+
+def test_cli_main_missing_file_exits_cleanly(monkeypatch, capsys, app_config):
+    """Un fichier d'offre introuvable produit un message clair, pas de traceback."""
+    monkeypatch.setattr(app_main, "get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(app_main, "Pipeline", MagicMock())
+
+    missing_path = "/tmp/does-not-exist-jobset-match-test.txt"
+    with pytest.raises(SystemExit) as exc_info:
+        asyncio.run(app_main._cli_main("https://example.com/job", missing_path))
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "introuvable" in err
+    assert missing_path in err
+    assert "Traceback" not in err
+
+
+def test_cli_main_directory_instead_of_file_exits_cleanly(
+    monkeypatch, capsys, app_config, tmp_path
+):
+    """Un répertoire passé à la place d'un fichier produit un message clair."""
+    monkeypatch.setattr(app_main, "get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(app_main, "Pipeline", MagicMock())
+
+    with pytest.raises(SystemExit) as exc_info:
+        asyncio.run(app_main._cli_main("https://example.com/job", str(tmp_path)))
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "répertoire" in err
+    assert "Traceback" not in err

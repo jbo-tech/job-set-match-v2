@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -140,9 +141,23 @@ async def _cli_main(
     pipeline = Pipeline(settings, app_config)
 
     if content_path:
-        from pathlib import Path
-
-        content = Path(content_path).read_text(encoding="utf-8")
+        try:
+            content = Path(content_path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            print(f"Erreur : fichier introuvable : {content_path}", file=sys.stderr)
+            sys.exit(1)
+        except IsADirectoryError:
+            print(
+                f"Erreur : chemin est un répertoire, pas un fichier : {content_path}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        except PermissionError:
+            print(
+                f"Erreur : fichier illisible (permissions) : {content_path}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
     else:
         content = sys.stdin.read()
 
@@ -163,14 +178,25 @@ async def _cli_main(
     print(response.model_dump_json(indent=2))
 
 
-if __name__ == "__main__":
+def _parse_and_dispatch(raw_args: list[str]) -> None:
+    """Parse les arguments CLI (boucle manuelle) et bascule mode serveur / mode analyse.
+
+    Usage :
+        python -m app.main --serve [--reload]
+        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]
+    """
+    serve_flag = False
+    reload_flag = False
     refresh_flag = False
     temperature_flag: float | None = None
     positional: list[str] = []
-    raw_args = sys.argv[1:]
     i = 0
     while i < len(raw_args):
-        if raw_args[i] == "--refresh":
+        if raw_args[i] == "--serve":
+            serve_flag = True
+        elif raw_args[i] == "--reload":
+            reload_flag = True
+        elif raw_args[i] == "--refresh":
             refresh_flag = True
         elif raw_args[i] == "--temperature" and i + 1 < len(raw_args):
             temperature_flag = float(raw_args[i + 1])
@@ -179,14 +205,37 @@ if __name__ == "__main__":
             positional.append(raw_args[i])
         i += 1
 
-    if len(positional) < 1:
-        print(
-            "Usage : python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]",
-            file=sys.stderr,
+    if serve_flag:
+        # Mode serveur : lit server.host/port depuis config.yaml. Pour forcer un
+        # port ponctuel sans toucher à la config, utiliser directement
+        # `uv run uvicorn app.main:app --reload --port <port>`.
+        if positional:
+            print(
+                "Erreur : --serve ne prend pas d'argument positionnel "
+                f"(reçu : {' '.join(positional)})",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        server_config = get_app_config().server
+        uvicorn.run(
+            "app.main:app",
+            host=server_config.host,
+            port=server_config.port,
+            reload=reload_flag,
         )
-        sys.exit(1)
-    url_arg = positional[0]
-    content_arg = positional[1] if len(positional) > 1 else None
-    asyncio.run(
-        _cli_main(url_arg, content_arg, refresh=refresh_flag, temperature=temperature_flag)
-    )
+    else:
+        if len(positional) < 1:
+            print(
+                "Usage : python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        url_arg = positional[0]
+        content_arg = positional[1] if len(positional) > 1 else None
+        asyncio.run(
+            _cli_main(url_arg, content_arg, refresh=refresh_flag, temperature=temperature_flag)
+        )
+
+
+if __name__ == "__main__":
+    _parse_and_dispatch(sys.argv[1:])
