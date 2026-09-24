@@ -92,3 +92,36 @@ def test_cli_main_directory_instead_of_file_exits_cleanly(
     err = capsys.readouterr().err
     assert "répertoire" in err
     assert "Traceback" not in err
+
+
+class TestSecretsNeverLeak:
+    """Une config incomplète ne doit jamais imprimer la valeur d'une clé."""
+
+    def test_missing_field_error_names_the_field_not_the_secrets(self, monkeypatch):
+        import app.config as config_module
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ne-doit-jamais-apparaitre")
+        monkeypatch.delenv("AUTH_TOKEN", raising=False)
+        config_module.get_settings.cache_clear()
+
+        with pytest.raises(RuntimeError) as exc_info:
+            config_module.get_settings()
+
+        message = str(exc_info.value)
+        assert "auth_token" in message
+        assert "sk-ne-doit-jamais-apparaitre" not in message
+        config_module.get_settings.cache_clear()
+
+    def test_settings_validation_error_hides_the_input(self, monkeypatch):
+        """Garde-fou sur l'option pydantic elle-même, pas seulement sur notre message."""
+        from pydantic import ValidationError
+
+        from app.config import Settings
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ne-doit-jamais-apparaitre")
+        monkeypatch.delenv("AUTH_TOKEN", raising=False)
+
+        with pytest.raises(ValidationError) as exc_info:
+            Settings()
+
+        assert "sk-ne-doit-jamais-apparaitre" not in str(exc_info.value)

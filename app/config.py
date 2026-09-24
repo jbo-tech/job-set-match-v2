@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.vault_layout import VaultLayout
@@ -135,6 +135,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        # Sans cette option, une erreur de validation au démarrage imprime le
+        # dictionnaire d'entrée — clés API en clair — dans stderr puis dans
+        # jobsetmatch.log. Une config incomplète ne doit pas devenir une fuite.
+        hide_input_in_errors=True,
     )
 
     @property
@@ -150,8 +154,21 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    """Retourne l'instance Settings unique (cached)."""
-    return Settings()
+    """Retourne l'instance Settings unique (cached).
+
+    Une clé manquante est signalée par son **nom** seul : ni valeur, ni
+    dictionnaire d'entrée (cf. `hide_input_in_errors`).
+    """
+    try:
+        return Settings()
+    except ValidationError as e:
+        details = "\n".join(
+            f"  - {'.'.join(str(part) for part in err['loc'])} : {err['msg']}"
+            for err in e.errors()
+        )
+        raise RuntimeError(
+            f"Configuration des secrets invalide (.env ou {_CENTRAL_KEYS}) :\n{details}"
+        ) from None
 
 
 def load_app_config(yaml_path: Path | str | None = None) -> AppConfig:
