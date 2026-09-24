@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from anthropic import AsyncAnthropic
+from anthropic import AsyncAnthropic, BadRequestError
 
 from app.llm.protocol import LLMResponse, ToolCall, ToolDefinition, ToolResult, Usage
 
@@ -22,10 +22,38 @@ class AnthropicLLMClient:
     def __init__(self, api_key: str, model: str) -> None:
         self._client = AsyncAnthropic(api_key=api_key)
         self._model = model
+        # Les modèles récents rejettent `temperature` (400 « is deprecated for
+        # this model »). Une liste de modèles à maintenir se périmerait au
+        # rythme des sorties : on apprend du premier refus et on s'en souvient
+        # pour la durée du process.
+        self._temperature_rejected = False
+
+    async def _create(self, **kwargs: Any) -> Any:
+        """Appelle l'API, en retirant `temperature` si ce modèle la refuse."""
+        if self._temperature_rejected:
+            kwargs.pop("temperature", None)
+        try:
+            return await self._client.messages.create(**kwargs)
+        except BadRequestError as e:
+            message = str(e)
+            if "temperature" not in message or "deprecated" not in message:
+                raise
+            logger.warning(
+                "%s refuse `temperature` — appel relancé sans ce paramètre "
+                "(les suivants l'omettront aussi)",
+                self._model,
+            )
+            self._temperature_rejected = True
+            kwargs.pop("temperature", None)
+            return await self._client.messages.create(**kwargs)
 
     @property
     def model_id(self) -> str:
         return self._model
+
+    @property
+    def provider(self) -> str:
+        return "anthropic"
 
     async def complete(
         self,
@@ -38,7 +66,7 @@ class AnthropicLLMClient:
     ) -> LLMResponse:
         system_param = system_blocks if system_blocks else system
 
-        response = await self._client.messages.create(
+        response = await self._create(
             model=self._model,
             max_tokens=max_tokens,
             temperature=temperature,
@@ -67,7 +95,7 @@ class AnthropicLLMClient:
             for t in tools
         ]
 
-        response = await self._client.messages.create(
+        response = await self._create(
             model=self._model,
             max_tokens=max_tokens,
             temperature=temperature,

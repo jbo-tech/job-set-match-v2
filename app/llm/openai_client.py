@@ -29,12 +29,18 @@ class OpenAILLMClient:
         api_key: str,
         model: str,
         base_url: str | None = None,
+        provider: str = "openai",
     ) -> None:
         kwargs: dict[str, Any] = {"api_key": api_key}
         if base_url:
             kwargs["base_url"] = base_url
         self._client = AsyncOpenAI(**kwargs)
         self._model = model
+        self._provider = provider
+
+    @property
+    def provider(self) -> str:
+        return self._provider
 
     @property
     def model_id(self) -> str:

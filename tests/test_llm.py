@@ -6,6 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import httpx
+from anthropic import BadRequestError
+
 from app.config import ProviderConfig
 from app.llm.anthropic_client import AnthropicLLMClient, _to_llm_response
 from app.llm.factory import create_llm_client
@@ -351,14 +354,16 @@ class TestFactory:
     def test_openai_model(self):
         with patch("app.llm.factory.OpenAILLMClient") as mock:
             create_llm_client("gpt-4o-mini", {"openai": "key"})
-            mock.assert_called_once_with(api_key="key", model="gpt-4o-mini", base_url=None)
+            mock.assert_called_once_with(
+                api_key="key", model="gpt-4o-mini", base_url=None, provider="openai"
+            )
 
     def test_mistral_model(self):
         with patch("app.llm.factory.OpenAILLMClient") as mock:
             create_llm_client("mistral-large-latest", {"mistral": "key"})
             mock.assert_called_once_with(
                 api_key="key", model="mistral-large-latest",
-                base_url="https://api.mistral.ai/v1",
+                base_url="https://api.mistral.ai/v1", provider="mistral",
             )
 
     def test_groq_strips_prefix(self):
@@ -366,7 +371,7 @@ class TestFactory:
             create_llm_client("groq/llama-3.1-70b", {"groq": "key"})
             mock.assert_called_once_with(
                 api_key="key", model="llama-3.1-70b",
-                base_url="https://api.groq.com/openai/v1",
+                base_url="https://api.groq.com/openai/v1", provider="groq",
             )
 
     def test_deepseek_model(self):
@@ -374,7 +379,7 @@ class TestFactory:
             create_llm_client("deepseek-chat", {"deepseek": "key"})
             mock.assert_called_once_with(
                 api_key="key", model="deepseek-chat",
-                base_url="https://api.deepseek.com",
+                base_url="https://api.deepseek.com", provider="deepseek",
             )
 
     def test_google_model(self):
@@ -383,6 +388,7 @@ class TestFactory:
             mock.assert_called_once_with(
                 api_key="key", model="gemini-2.5-flash",
                 base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                provider="google",
             )
 
     def test_missing_api_key_raises(self):
@@ -418,6 +424,7 @@ class TestDeclaredProviders:
                 api_key="key",
                 model="anthropic/claude-sonnet-4",
                 base_url="https://openrouter.ai/api/v1",
+                provider="openrouter",
             )
 
     def test_declared_provider_wins_over_builtin_prefix(self):
@@ -428,7 +435,8 @@ class TestDeclaredProviders:
         with patch("app.llm.factory.OpenAILLMClient") as mock:
             create_llm_client("gemini/2.5-flash", {"gemini": "key"}, providers)
             mock.assert_called_once_with(
-                api_key="key", model="2.5-flash", base_url="http://127.0.0.1:4096/v1"
+                api_key="key", model="2.5-flash",
+                base_url="http://127.0.0.1:4096/v1", provider="gemini",
             )
 
     def test_missing_key_names_the_env_var(self):
@@ -527,3 +535,64 @@ class TestConfigHelpers:
 
         with pytest.raises(ValidationError, match="http"):
             ProviderConfig(base_url="openrouter.ai/api/v1", api_key_env="K")
+
+
+class TestTemperatureRejected:
+    """Les modèles récents refusent `temperature` — le run ne doit pas échouer pour ça."""
+
+    @staticmethod
+    def _bad_request(message: str) -> BadRequestError:
+        response = httpx.Response(
+            400, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        )
+        return BadRequestError(message, response=response, body=None)
+
+    async def test_retries_once_without_temperature(self):
+        client = AnthropicLLMClient(api_key="k", model="claude-sonnet-5")
+        ok = SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="ok")],
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            model="claude-sonnet-5",
+            stop_reason="end_turn",
+        )
+        create = AsyncMock(
+            side_effect=[self._bad_request("`temperature` is deprecated for this model."), ok]
+        )
+        client._client = SimpleNamespace(messages=SimpleNamespace(create=create))
+
+        response = await client.complete(messages=[], system="s", temperature=0.7)
+
+        assert response.text == "ok"
+        assert "temperature" in create.await_args_list[0].kwargs
+        assert "temperature" not in create.await_args_list[1].kwargs
+
+    async def test_subsequent_calls_omit_temperature(self):
+        """La leçon est retenue : pas un aller-retour de plus à chaque appel."""
+        client = AnthropicLLMClient(api_key="k", model="claude-sonnet-5")
+        ok = SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="ok")],
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            model="claude-sonnet-5",
+            stop_reason="end_turn",
+        )
+        create = AsyncMock(
+            side_effect=[self._bad_request("`temperature` is deprecated for this model."), ok, ok]
+        )
+        client._client = SimpleNamespace(messages=SimpleNamespace(create=create))
+
+        await client.complete(messages=[], system="s", temperature=0.7)
+        await client.complete(messages=[], system="s", temperature=0.7)
+
+        assert create.await_count == 3
+        assert "temperature" not in create.await_args_list[2].kwargs
+
+    async def test_other_bad_requests_still_raise(self):
+        """On ne masque que ce refus précis, pas toutes les erreurs 400."""
+        client = AnthropicLLMClient(api_key="k", model="claude-sonnet-5")
+        create = AsyncMock(side_effect=self._bad_request("credit balance is too low"))
+        client._client = SimpleNamespace(messages=SimpleNamespace(create=create))
+
+        with pytest.raises(BadRequestError):
+            await client.complete(messages=[], system="s", temperature=0.7)
+
+        assert create.await_count == 1

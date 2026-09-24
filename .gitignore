@@ -46,3 +46,6 @@ htmlcov/
 
 # Marqueur d'auto-délégation (local, ne pas committer)
 .claude/delegate-auto
+
+# Worktrees des agents (ephemeres)
+.claude/worktrees/

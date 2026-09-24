@@ -21,7 +21,7 @@ def clean_stats(monkeypatch):
     monkeypatch.setattr(
         token_logger,
         "resolve_model_pricing",
-        lambda model_id: {
+        lambda model_id, provider=None: {
             "input": 1e-06,
             "output": 1e-05,
             "cache_write": 1.25e-06,

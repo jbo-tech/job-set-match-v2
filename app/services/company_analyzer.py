@@ -114,7 +114,12 @@ class CompanyAnalyzer:
                     max_tokens=self.max_tokens,
                     temperature=self.temperature,
                 )
-                log_usage(response.usage, f"company.iter{iteration}", response.model)
+                log_usage(
+                    response.usage,
+                    f"company.iter{iteration}",
+                    response.model,
+                    self.client.provider,
+                )
 
                 if response.stop_reason != "tool_use":
                     return response.text or None, stats
@@ -143,7 +148,7 @@ class CompanyAnalyzer:
                 max_tokens=self.max_tokens,
                 temperature=self.temperature,
             )
-            log_usage(final.usage, "company.final", final.model)
+            log_usage(final.usage, "company.final", final.model, self.client.provider)
             return final.text or None, stats
 
         except Exception as e:

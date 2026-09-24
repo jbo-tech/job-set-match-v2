@@ -68,7 +68,7 @@ class CoverLetterGenerator:
             temperature=self.temperature,
         )
 
-        log_usage(response.usage, "cover_letter", response.model)
+        log_usage(response.usage, "cover_letter", response.model, self.client.provider)
 
         if not response.text:
             raise CoverLetterError("Réponse LLM vide pour la lettre")

@@ -33,7 +33,9 @@ _stats = TokenStats()
 _lock = Lock()
 
 
-def log_usage(usage, operation: str, model_id: str | None = None) -> float:
+def log_usage(
+    usage, operation: str, model_id: str | None = None, provider: str | None = None
+) -> float:
     """Loggue l'usage d'un appel LLM et retourne le coût estimé en USD.
 
     `usage` est un `app.llm.protocol.Usage` : chaque client provider traduit
@@ -43,10 +45,12 @@ def log_usage(usage, operation: str, model_id: str | None = None) -> float:
     hors `input_tokens`, donc les ignorer silencieusement sous-estime tous les
     coûts en aval (`/stats`, `runs.jsonl`, la baseline) sans que rien ne le signale.
     `model_id` est le modèle réel utilisé (fallback sur config.yaml default).
+    `provider` vient du client (`LLMClient.provider`) et permet de retrouver le
+    tarif d'un modèle servi par une passerelle.
     """
     if model_id is None:
         model_id = get_app_config().llm.models.default
-    pricing = resolve_model_pricing(model_id)
+    pricing = resolve_model_pricing(model_id, provider=provider)
 
     try:
         in_tokens = usage.input_tokens or 0

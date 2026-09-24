@@ -65,7 +65,7 @@ class OfferAnalyzer:
             temperature=self.temperature,
         )
 
-        log_usage(response.usage, "analysis", response.model)
+        log_usage(response.usage, "analysis", response.model, self.client.provider)
 
         if not response.text:
             raise AnalysisError("Réponse LLM vide ou inattendue")

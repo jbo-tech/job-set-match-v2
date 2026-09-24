@@ -68,7 +68,7 @@ class OutreachGenerator:
             temperature=self.temperature,
         )
 
-        log_usage(response.usage, "outreach", response.model)
+        log_usage(response.usage, "outreach", response.model, self.client.provider)
 
         if not response.text:
             raise OutreachError("Réponse LLM vide pour l'outreach")

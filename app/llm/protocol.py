@@ -68,6 +68,15 @@ class LLMClient(Protocol):
         """The model identifier used by this client."""
         ...
 
+    @property
+    def provider(self) -> str:
+        """Provider name behind this client ("anthropic", "openrouter"…).
+
+        Needed to price a call: the LiteLLM tables key most models as
+        "<provider>/<model>", and the model id alone is ambiguous.
+        """
+        ...
+
     async def complete(
         self,
         *,

@@ -71,3 +71,38 @@ def test_no_match_returns_fallback(pricing_file):
 def test_missing_file_returns_fallback(tmp_path):
     result = resolve_model_pricing("claude-sonnet-4", tmp_path / "nope.json")
     assert result == FALLBACK_PRICING
+
+
+def test_provider_prefix_resolves_gateway_models(tmp_path):
+    """LiteLLM indexe sous `<provider>/<modèle>` : sans le provider, tarif faux."""
+    db = tmp_path / "pricing.json"
+    db.write_text(
+        json.dumps(
+            {
+                "openrouter/deepseek/deepseek-chat": {
+                    "input_cost_per_token": 1e-07,
+                    "output_cost_per_token": 2e-07,
+                },
+                "mistral/mistral-large-latest": {
+                    "input_cost_per_token": 2e-06,
+                    "output_cost_per_token": 6e-06,
+                },
+            }
+        )
+    )
+    pricing_module._db = None
+
+    via_gateway = resolve_model_pricing(
+        "deepseek/deepseek-chat", pricing_path=db, provider="openrouter"
+    )
+    assert via_gateway["input"] == 1e-07
+
+    direct = resolve_model_pricing(
+        "mistral-large-latest", pricing_path=db, provider="mistral"
+    )
+    assert direct["input"] == 2e-06
+
+    # Sans provider, le même modèle retombait sur le tarif conservateur.
+    blind = resolve_model_pricing("deepseek/deepseek-chat", pricing_path=db)
+    assert blind == FALLBACK_PRICING
+    pricing_module._db = None

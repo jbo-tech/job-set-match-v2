@@ -62,7 +62,10 @@ def create_llm_client(
         actual_model = model_id.removeprefix(prefix)
         logger.info("LLM client déclaré : %s (provider=%s)", actual_model, name)
         return OpenAILLMClient(
-            api_key=api_key, model=actual_model, base_url=provider_config.base_url
+            api_key=api_key,
+            model=actual_model,
+            base_url=provider_config.base_url,
+            provider=name,
         )
 
     for prefix, provider, base_url in _PROVIDER_REGISTRY:
@@ -83,7 +86,9 @@ def create_llm_client(
         # Groq model IDs have the "groq/" prefix stripped for the API
         actual_model = model_id.removeprefix("groq/") if provider == "groq" else model_id
         logger.info("LLM client OpenAI-compat : %s (provider=%s)", actual_model, provider)
-        return OpenAILLMClient(api_key=api_key, model=actual_model, base_url=base_url)
+        return OpenAILLMClient(
+            api_key=api_key, model=actual_model, base_url=base_url, provider=provider
+        )
 
     declared = [f"{name}/" for name in (providers or {})]
     raise ValueError(

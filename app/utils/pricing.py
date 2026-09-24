@@ -71,15 +71,28 @@ def _default_pricing_path() -> Path:
     return Path(__file__).resolve().parent.parent.parent / "pricing.json"
 
 
-def resolve_model_pricing(model_id: str, pricing_path: Path | None = None) -> dict:
+def resolve_model_pricing(
+    model_id: str, pricing_path: Path | None = None, provider: str | None = None
+) -> dict:
     """Résout le pricing per-token d'un modèle.
 
     Retourne un dict {input, output, cache_read, cache_write} en coût per-token.
+
+    `provider` sert la deuxième tentative : LiteLLM indexe la plupart des
+    modèles sous `<provider>/<modèle>` (`mistral/mistral-large-latest`,
+    `openrouter/deepseek/deepseek-chat`). Sans lui, un modèle servi par une
+    passerelle retombe sur le tarif conservateur et le coût mesuré est faux.
     """
     db = get_pricing_db(pricing_path)
 
     if model_id in db:
         return db[model_id]
+
+    if provider:
+        prefixed = f"{provider}/{model_id}"
+        if prefixed in db:
+            logger.info("Pricing résolu via le provider : %s → %s", model_id, prefixed)
+            return db[prefixed]
 
     candidates = [
         (k, db[k]) for k in db
