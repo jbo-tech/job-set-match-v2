@@ -204,6 +204,32 @@ llm:
     generation: mistral-large-latest
 ```
 
+#### Passerelle ou serveur local (`llm.providers`)
+
+Les prefixes ci-dessus couvrent les providers dont l'adresse d'API est connue.
+Pour une **passerelle** (OpenRouter, opencode) ou un **serveur local**, declarer
+le provider — l'API doit etre compatible OpenAI (`/v1/chat/completions`) :
+
+```yaml
+llm:
+  providers:
+    openrouter:
+      base_url: https://openrouter.ai/api/v1
+      api_key_env: OPENROUTER_API_KEY   # le NOM de la variable, jamais la cle
+  models:
+    generation: openrouter/anthropic/claude-sonnet-4
+```
+
+Le modele se rattache au provider par le prefixe `<nom>/`, qui est retire avant
+l'appel — le reste part tel quel (les identifiants OpenRouter contiennent
+eux-memes des `/`). La cle est lue dans la variable nommee par `api_key_env`
+(`.env` ou le magasin central) ; absente, le demarrage echoue **en nommant la
+variable a definir**. Un provider declare ici l'emporte sur un prefixe integre,
+ce qui permet de router volontairement un prefixe connu vers la passerelle.
+
+Toute cle inconnue dans `config.yaml` fait desormais echouer le demarrage
+(schema strict) : une faute de frappe ne peut plus etre acceptee puis ignoree.
+
 ## Structure du projet
 
 ```

@@ -135,9 +135,12 @@ Points clés du flux :
 
 ## Frontières & points d'extension
 
-- **Ajouter un provider LLM** → `app/llm/factory.py` (`_PROVIDER_REGISTRY`) +
-  clé API dans `Settings` (`config.py`). Ne pas toucher aux services : ils sont
-  provider-agnostiques (ils ne voient que `LLMClient`).
+- **Ajouter un provider LLM** → deux voies. Sans toucher au code : déclarer
+  `llm.providers` dans `config.yaml` (passerelle ou serveur local compatible
+  OpenAI) — c'est la voie par défaut. Pour un provider intégré de plus :
+  `app/llm/factory.py` (`_PROVIDER_REGISTRY`) + clé API dans `Settings`
+  (`config.py`). Ne pas toucher aux services : ils sont provider-agnostiques
+  (ils ne voient que `LLMClient`).
 - **Changer un prompt** → `app/prompts/*.py` (source de vérité) ; override
   optionnel via le vault (section `prompts` de `config.yaml` + `PromptLoader`).
   Avant de toucher un prompt : nommer la métrique optimisée **et** celle qu'on

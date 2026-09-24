@@ -214,6 +214,7 @@ Métier — le fichier actif est **`~/.config/jobset-match/config.yaml`** (et no
 |---|---|---|
 | `vault` | `vault_root`, `paths`, `personal_docs`, `prompts` | Racine vault, dossiers, docs perso (cacheables), override prompts. |
 | `llm` | `models.{default,analysis,company,generation,outreach}` | Modèle par service ; vide → `default`. Préfixe → provider. |
+| `llm` | `providers.<nom>.{base_url,api_key_env}` | Provider compatible OpenAI déclaré (passerelle, serveur local) ; un modèle s'y rattache par le préfixe `<nom>/`. Déclaré > registre intégré. `api_key_env` nomme la variable, ne porte pas la clé. |
 | `llm` | `temperatures.{analysis,generation,outreach}` | Température par tâche. ⚠ D6 : pas de clé `company` (réutilise `analysis`). |
 | `llm` | `max_tokens` | 8192 par défaut (offer/company/lettre). |
 | `llm` | `max_tokens_outreach` | 4096 par défaut (sorties courtes : accroche + email). |
