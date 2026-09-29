@@ -7,6 +7,7 @@ import pytest
 
 from app.services.content_fetcher import (
     MAX_REDIRECTS,
+    PDF_STABILIZATION_DELAY_MS,
     ContentFetcher,
     _extract_main_text,
     _guard_route,
@@ -80,7 +81,9 @@ class _MockResponse:
 
 
 class _MockAsyncClient:
-    def __init__(self, response: _MockResponse | None = None, raise_exc: Exception | None = None):
+    def __init__(
+        self, response: _MockResponse | None = None, raise_exc: Exception | None = None
+    ):
         self._response = response
         self._raise = raise_exc
 
@@ -99,7 +102,8 @@ class _MockAsyncClient:
 async def test_fetch_clean_text_success(monkeypatch):
     html = (
         "<html><body><main><p>"
-        + "Contenu réel d'une offre d'emploi suffisamment long pour passer le seuil. " * 5
+        + "Contenu réel d'une offre d'emploi suffisamment long pour passer le seuil. "
+        * 5
         + "</p></main></body></html>"
     )
     monkeypatch.setattr(
@@ -128,7 +132,9 @@ async def test_fetch_clean_text_too_short_returns_none(monkeypatch):
     monkeypatch.setattr(
         httpx,
         "AsyncClient",
-        lambda *a, **kw: _MockAsyncClient(_MockResponse(200, "<html><body>x</body></html>")),
+        lambda *a, **kw: _MockAsyncClient(
+            _MockResponse(200, "<html><body>x</body></html>")
+        ),
     )
     fetcher = ContentFetcher()
     result = await fetcher.fetch_clean_text("https://example.com")
@@ -154,6 +160,114 @@ async def test_capture_pdf_returns_none_without_playwright(monkeypatch):
     fetcher = ContentFetcher()
     result = await fetcher.capture_pdf("https://example.com")
     assert result is None
+
+
+# --------------------------------------------------- capture_pdf : navigation/PDF
+
+
+class _FakePage:
+    """Simule une page Playwright : enregistre les appels, ne lance rien de réel."""
+
+    def __init__(self, goto_exc: Exception | None = None):
+        self._goto_exc = goto_exc
+        self.goto_calls: list[dict] = []
+        self.wait_for_timeout_calls: list[int] = []
+        self.pdf_called = False
+
+    async def goto(self, url, **kwargs):
+        self.goto_calls.append({"url": url, **kwargs})
+        if self._goto_exc:
+            raise self._goto_exc
+
+    async def wait_for_timeout(self, ms):
+        self.wait_for_timeout_calls.append(ms)
+
+    async def pdf(self, **kwargs):
+        self.pdf_called = True
+        return b"%PDF-1.4 fake content"
+
+
+class _FakeContext:
+    def __init__(self, page: "_FakePage"):
+        self._page = page
+        self.closed = False
+
+    async def route(self, pattern, handler):
+        return None
+
+    async def new_page(self):
+        return self._page
+
+    async def close(self):
+        self.closed = True
+
+
+class _FakeBrowser:
+    def __init__(self, context: "_FakeContext"):
+        self._context = context
+
+    async def new_context(self, **kwargs):
+        return self._context
+
+
+def _patch_browser(monkeypatch, page: "_FakePage") -> "_FakeContext":
+    """Monkeypatch `ContentFetcher._get_browser` pour renvoyer un browser factice."""
+    context = _FakeContext(page)
+    browser = _FakeBrowser(context)
+
+    async def fake_get_browser(self):
+        return browser
+
+    monkeypatch.setattr(ContentFetcher, "_get_browser", fake_get_browser)
+    return context
+
+
+async def test_capture_pdf_nominal_waits_load_then_stabilizes(monkeypatch):
+    """Chemin nominal : attend `load` (pas `networkidle`) puis le délai de stabilisation."""
+    _patch_dns(monkeypatch, "93.184.216.34")
+    page = _FakePage()
+    context = _patch_browser(monkeypatch, page)
+
+    fetcher = ContentFetcher()
+    result = await fetcher.capture_pdf("https://example.com/job")
+
+    assert result == b"%PDF-1.4 fake content"
+    assert page.goto_calls[0]["wait_until"] == "load"
+    assert page.wait_for_timeout_calls == [PDF_STABILIZATION_DELAY_MS]
+    assert page.pdf_called is True
+    assert context.closed is True
+
+
+async def test_capture_pdf_survives_navigation_timeout(monkeypatch):
+    """Un `goto` qui expire (page à chargement continu) capture quand même le PDF."""
+    _patch_dns(monkeypatch, "93.184.216.34")
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+    page = _FakePage(goto_exc=PlaywrightTimeoutError("Timeout 30000ms exceeded."))
+    _patch_browser(monkeypatch, page)
+
+    fetcher = ContentFetcher()
+    result = await fetcher.capture_pdf("https://www.linkedin.com/jobs/view/123")
+
+    assert result == b"%PDF-1.4 fake content"
+    assert page.pdf_called is True
+    # Pas de délai de stabilisation supplémentaire : la page a déjà attendu pdf_timeout.
+    assert page.wait_for_timeout_calls == []
+
+
+async def test_capture_pdf_other_navigation_error_returns_none(monkeypatch):
+    """Une erreur Playwright autre qu'un timeout de navigation reste un échec best-effort."""
+    _patch_dns(monkeypatch, "93.184.216.34")
+    from playwright.async_api import Error as PlaywrightError
+
+    page = _FakePage(goto_exc=PlaywrightError("net::ERR_NAME_NOT_RESOLVED"))
+    _patch_browser(monkeypatch, page)
+
+    fetcher = ContentFetcher()
+    result = await fetcher.capture_pdf("https://example.com/job")
+
+    assert result is None
+    assert page.pdf_called is False
 
 
 # ----------------------------------------------- fetch_clean_text + redirections
@@ -199,10 +313,18 @@ async def test_fetch_follows_public_redirect(monkeypatch):
         monkeypatch,
         {"start.example.com": "93.184.216.34", "end.example.com": "93.184.216.35"},
     )
-    html = "<html><body><main><p>" + "Offre suffisamment longue. " * 10 + "</p></main></body></html>"
+    html = (
+        "<html><body><main><p>"
+        + "Offre suffisamment longue. " * 10
+        + "</p></main></body></html>"
+    )
     client = _SeqMockAsyncClient(
         [
-            _MockResponse(302, is_redirect=True, headers={"location": "https://end.example.com/job"}),
+            _MockResponse(
+                302,
+                is_redirect=True,
+                headers={"location": "https://end.example.com/job"},
+            ),
             _MockResponse(200, html),
         ]
     )
@@ -230,7 +352,9 @@ async def test_fetch_blocks_redirect_to_private(monkeypatch):
                 is_redirect=True,
                 headers={"location": "http://internal.example.com:8000/admin"},
             ),
-            _MockResponse(200, "<html><body><main>NE DOIT PAS ETRE ATTEINT</main></body></html>"),
+            _MockResponse(
+                200, "<html><body><main>NE DOIT PAS ETRE ATTEINT</main></body></html>"
+            ),
         ]
     )
     monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **kw: client)
@@ -244,7 +368,11 @@ async def test_fetch_blocks_redirect_to_private(monkeypatch):
 async def test_fetch_resolves_relative_redirect(monkeypatch):
     """Une Location relative est résolue en URL absolue avant revalidation."""
     _patch_dns_map(monkeypatch, {}, default="93.184.216.34")
-    html = "<html><body><main><p>" + "Contenu valide et long. " * 10 + "</p></main></body></html>"
+    html = (
+        "<html><body><main><p>"
+        + "Contenu valide et long. " * 10
+        + "</p></main></body></html>"
+    )
     client = _SeqMockAsyncClient(
         [
             _MockResponse(302, is_redirect=True, headers={"location": "/redirected"}),
@@ -265,7 +393,9 @@ async def test_fetch_too_many_redirects_returns_none(monkeypatch):
     """Une boucle de redirections > MAX_REDIRECTS est abandonnée proprement."""
     _patch_dns_map(monkeypatch, {}, default="93.184.216.34")
     responses = [
-        _MockResponse(302, is_redirect=True, headers={"location": f"https://h{i}.example.com/"})
+        _MockResponse(
+            302, is_redirect=True, headers={"location": f"https://h{i}.example.com/"}
+        )
         for i in range(MAX_REDIRECTS + 2)
     ]
     client = _SeqMockAsyncClient(responses)

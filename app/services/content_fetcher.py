@@ -33,6 +33,12 @@ DEFAULT_UA = (
 # Nombre maximum de redirections suivies avant abandon (chaque saut est revalidé).
 MAX_REDIRECTS = 5
 
+# Délai de stabilisation (ms) après l'événement "load" pour capture_pdf : laisse
+# le contenu paresseux (lazy-loading, apparitions animées) s'afficher avant la
+# capture. "load" est atteint bien avant "networkidle", qu'une page à
+# chargement continu (sondages, télémétrie) n'atteint jamais.
+PDF_STABILIZATION_DELAY_MS = 1500
+
 
 # --- Validation SSRF -----------------------------------------------------------
 
@@ -230,11 +236,26 @@ class ContentFetcher:
             await context.route("**/*", _guard_route)
             try:
                 page = await context.new_page()
-                await page.goto(
-                    url,
-                    wait_until="networkidle",
-                    timeout=self.pdf_timeout * 1000,
-                )
+                try:
+                    await page.goto(
+                        url,
+                        wait_until="load",
+                        timeout=self.pdf_timeout * 1000,
+                    )
+                except PlaywrightTimeoutError as e:
+                    # Page à chargement continu (sondages, télémétrie) :
+                    # "load" met normalement moins de temps que le délai imparti,
+                    # mais si même "load" expire, la page est probablement assez
+                    # rendue pour produire un PDF utile — on capture quand même.
+                    logger.warning(
+                        "capture_pdf : navigation expirée sur %s, capture tentée "
+                        "malgré tout : %s",
+                        url,
+                        e,
+                    )
+                else:
+                    # Laisse le temps au contenu paresseux de s'afficher.
+                    await page.wait_for_timeout(PDF_STABILIZATION_DELAY_MS)
                 return await page.pdf(
                     format="A4",
                     print_background=True,
