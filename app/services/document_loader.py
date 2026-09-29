@@ -87,15 +87,24 @@ class DocumentLoader:
         """Construit la liste system messages pour Anthropic API.
 
         Format :
-        1. SYSTEM_INSTRUCTION (texte fixe, sans cache)
-        2. Docs cacheables (XML wrapper, `cache_control: ephemeral`)
-        3. Docs non-cacheables (XML wrapper, sans cache — renvoyés à chaque
+        1. Docs cacheables (XML wrapper, `cache_control: ephemeral`)
+        2. Docs non-cacheables (XML wrapper, sans cache — renvoyés à chaque
            appel ; ex: questions clés qui varient peu mais ne valent pas
            le cache breakpoint)
+        3. SYSTEM_INSTRUCTION (texte fixe, propre à chaque service)
 
-        Le breakpoint cache Claude est placé à la fin du bloc 2, garantissant
-        que le contenu fixe (CV, expériences, pitch, profil) reste mis en cache
-        d'un appel à l'autre.
+        **L'instruction de service vient en dernier, et c'est le point.** Le
+        cache Anthropic est indexé sur le *préfixe* de la requête : tant que
+        l'instruction — différente pour l'analyse, l'entreprise, la lettre et
+        l'outreach — occupait le premier bloc, chaque service avait sa propre
+        entrée de cache. Mesuré sur un run réel : lettre et outreach écrivaient
+        ~35 000 jetons de cache chacune et n'en lisaient aucun, soit 0,30 $ sur
+        les 0,39 $ du run (une écriture coûte 1,25× l'entrée, une lecture 0,1×).
+        Documents d'abord, le préfixe devient commun aux quatre services.
+
+        Limite assumée : le préfixe couvre **outils puis système**. L'analyse
+        d'entreprise expose des outils, la lettre et l'outreach non — ces deux
+        familles d'appels ne partageront donc jamais la même entrée.
         """
         docs = self.load()
 
@@ -109,7 +118,7 @@ class DocumentLoader:
             else:
                 non_cacheable[key] = content
 
-        blocks: list[dict] = [{"type": "text", "text": system_instruction}]
+        blocks: list[dict] = []
 
         if cacheable:
             blocks.append(
@@ -128,18 +137,22 @@ class DocumentLoader:
                 }
             )
 
+        blocks.append({"type": "text", "text": system_instruction})
+
         return blocks
 
     def build_system_text(self, system_instruction: str) -> str:
         """Build a plain-text system prompt (for non-Anthropic providers).
 
-        Concatenates instruction + all docs as XML, ignoring cache flags.
+        Concatenates all docs as XML + instruction, ignoring cache flags. Même
+        ordre que `build_system_blocks` : deux ordres selon le provider
+        rendraient incomparables deux runs du même prompt.
         """
         docs = self.load()
         non_empty = {k: v for k, v in docs.items() if v}
         if not non_empty:
             return system_instruction
-        return f"{system_instruction}\n\n{_wrap_documents_xml(non_empty)}"
+        return f"{_wrap_documents_xml(non_empty)}\n\n{system_instruction}"
 
     def get(self, key: str) -> str:
         """Raccourci pour `load()[key]`. Retourne `""` si la clé est inconnue."""

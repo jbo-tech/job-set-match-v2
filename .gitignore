@@ -21,6 +21,7 @@ env/
 
 # Logs
 *.log
+*.log.*
 runs.jsonl
 
 # Captures locales
