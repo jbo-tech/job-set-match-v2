@@ -144,7 +144,10 @@ class Pipeline:
             else:
                 with recorder.stage("company"):
                     company_report, company_stats = await self._analyze_company(
-                        company_name
+                        company_name,
+                        job_title=analysis.jobSummary.jobTitle,
+                        job_location=analysis.jobSummary.jobLocation,
+                        offer_url=url_str,
                     )
                 recorder.set(
                     company_step="ok" if company_report else "failed",
@@ -268,15 +271,31 @@ class Pipeline:
 
         return analysis_result, pdf_bytes
 
-    async def _analyze_company(self, company_name: str) -> tuple[str | None, dict]:
+    async def _analyze_company(
+        self,
+        company_name: str,
+        *,
+        job_title: str = "",
+        job_location: str = "",
+        offer_url: str = "",
+    ) -> tuple[str | None, dict]:
         """Analyse l'entreprise (best-effort).
+
+        `job_title`, `job_location` et `offer_url` transmettent le contexte du
+        poste visé à `CompanyAnalyzer.analyze`, pour que les requêtes Brave
+        portent sur ce poste plutôt que sur un portrait d'entreprise générique.
 
         Retourne aussi les stats de la boucle tool-use (itérations, requêtes
         Brave, forçage éventuel) même en cas d'échec : `CompanyAnalyzer.analyze`
         les fournit déjà pour cette raison.
         """
         try:
-            return await self.company_analyzer.analyze(company_name)
+            return await self.company_analyzer.analyze(
+                company_name,
+                job_title=job_title,
+                job_location=job_location,
+                offer_url=offer_url,
+            )
         except Exception as e:
             logger.warning("CompanyAnalyzer échec : %s", e)
             return None, {

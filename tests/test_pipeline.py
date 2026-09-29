@@ -115,7 +115,12 @@ async def test_company_cache_miss_calls_analyzer(pipeline):
     response = await pipeline.run(_make_request())
 
     assert response.status == "success"
-    pipeline.company_analyzer.analyze.assert_awaited_once_with("Acme Corp")
+    pipeline.company_analyzer.analyze.assert_awaited_once_with(
+        "Acme Corp",
+        job_title="Data Engineer",
+        job_location="Paris",
+        offer_url="https://example.com/job/1",
+    )
 
 
 async def test_url_cache_returns_deduplicated(pipeline):

@@ -63,8 +63,21 @@ class CompanyAnalyzer:
         self.max_tokens = max_tokens
         self.temperature = temperature
 
-    async def analyze(self, company_name: str) -> tuple[str | None, dict]:
+    async def analyze(
+        self,
+        company_name: str,
+        *,
+        job_title: str = "",
+        job_location: str = "",
+        offer_url: str = "",
+    ) -> tuple[str | None, dict]:
         """Analyse une entreprise et retourne (rapport markdown, stats de la boucle).
+
+        `job_title`, `job_location` et `offer_url` donnent au modèle le
+        contexte du poste visé : sans eux, les requêtes Brave remplissent le
+        gabarit du prompt (effectifs, levées, SWOT) sans rapport avec le poste
+        (cf. `.claude/context/scope.md`, constat 1). Chaque champ est optionnel
+        et n'apparaît dans le message que s'il est renseigné.
 
         Les stats (`company_iterations`, `company_searches`,
         `company_forced_final`, `company_empty_results`) sont retournées y
@@ -90,11 +103,27 @@ class CompanyAnalyzer:
         system_text = self.doc_loader.build_system_text(SYSTEM_INSTRUCTION)
         system_blocks = self.doc_loader.build_system_blocks(SYSTEM_INSTRUCTION)
 
+        # Contexte du poste visé : chaque ligne n'apparaît que si le champ est
+        # renseigné, pour ne pas produire de libellé orphelin (ex. « Lieu : »
+        # sans valeur) dans le message envoyé au modèle.
+        context_lines = []
+        if job_title.strip():
+            context_lines.append(f"Poste visé : {job_title}")
+        if job_location.strip():
+            context_lines.append(f"Lieu : {job_location}")
+        if offer_url.strip():
+            context_lines.append(f"Offre : {offer_url}")
+        context_block = ("\n".join(context_lines) + "\n\n") if context_lines else ""
+
         messages: list[dict] = [
             {
                 "role": "user",
                 "content": (
                     f"Analyse l'entreprise suivante : **{company_name}**\n\n"
+                    f"{context_block}"
+                    "Privilégie les recherches qui éclairent une candidature à ce "
+                    "poste précis (organisation, équipe, stack, contexte du métier "
+                    "visé) plutôt qu'un portrait d'entreprise générique.\n\n"
                     f"Utilise l'outil `brave_search` autant de fois que nécessaire "
                     f"pour rassembler les informations, puis produis le rapport final "
                     f"en suivant le format demandé.\n\n"

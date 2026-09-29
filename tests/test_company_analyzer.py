@@ -219,6 +219,39 @@ async def test_exception_after_forced_final_keeps_saturation_stats(monkeypatch):
     assert stats["company_forced_final"] is True
 
 
+async def test_job_context_appears_when_provided():
+    c = _client()
+    c.complete_with_tools.return_value = _text_response("# Rapport Acme")
+
+    analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
+    await analyzer.analyze(
+        "Acme",
+        job_title="Responsable projets digitaux",
+        job_location="Lyon",
+        offer_url="https://example.com/offre/1",
+    )
+
+    message = c.complete_with_tools.call_args.kwargs["messages"][0]["content"]
+    assert "Responsable projets digitaux" in message
+    assert "Lyon" in message
+    assert "https://example.com/offre/1" in message
+
+
+async def test_job_context_absent_leaves_no_orphan_label():
+    c = _client()
+    c.complete_with_tools.return_value = _text_response("# Rapport Acme")
+
+    analyzer = CompanyAnalyzer(c, _doc_loader(), brave_api_key="brave-fake")
+    await analyzer.analyze("Acme")
+
+    message = c.complete_with_tools.call_args.kwargs["messages"][0]["content"]
+    assert "Poste visé" not in message
+    assert "Lieu :" not in message
+    assert "Offre :" not in message
+    # Pas de ligne vide laissée par un champ absent.
+    assert "\n\n\n" not in message
+
+
 async def test_system_blocks_passed():
     c = _client()
     c.complete_with_tools.return_value = _text_response("# Rapport")
