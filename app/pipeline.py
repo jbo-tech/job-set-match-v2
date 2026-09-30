@@ -308,21 +308,17 @@ class Pipeline:
     async def _generate_all(
         self, analysis: AnalysisResult, offer_content: str
     ) -> tuple[str | None, OutreachResult | None]:
-        """Génère lettre + outreach en parallèle (best-effort)."""
-        results = await asyncio.gather(
-            self._generate_cover_letter(analysis, offer_content),
-            self._generate_outreach(analysis, offer_content),
-            return_exceptions=True,
-        )
-        letter_result, outreach_result = results
+        """Génère lettre puis outreach, l'une après l'autre (best-effort).
 
-        cover_letter = None if isinstance(letter_result, BaseException) else letter_result
-        outreach = None if isinstance(outreach_result, BaseException) else outreach_result
-
-        if isinstance(letter_result, BaseException):
-            logger.warning("CoverLetterGenerator échec : %s", letter_result)
-        if isinstance(outreach_result, BaseException):
-            logger.warning("OutreachGenerator échec : %s", outreach_result)
+        Séquentiel et non parallèle : les deux appels partagent le même
+        préfixe de prompt (le bloc document), mis en cache côté LLM. Le
+        cache ne se lit qu'après avoir été écrit — lancer les deux en même
+        temps (`asyncio.gather`) fait payer deux écritures de cache au lieu
+        d'une écriture suivie d'une lecture. La lettre part donc en premier
+        pour que l'outreach, ensuite, lise le cache qu'elle vient d'écrire.
+        """
+        cover_letter = await self._generate_cover_letter(analysis, offer_content)
+        outreach = await self._generate_outreach(analysis, offer_content)
 
         return cover_letter, outreach
 

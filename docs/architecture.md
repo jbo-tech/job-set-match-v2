@@ -99,12 +99,11 @@ flowchart TD
 
     CA --> GATE{score gate<br/>_should_generate_letter}
     SKIP --> GATE
-    GATE -->|decision &amp;&amp; seuil| PAR2[asyncio.gather]
-    PAR2 --> CL[CoverLetterGenerator]
-    PAR2 --> OG[OutreachGenerator]
+    GATE -->|decision &amp;&amp; seuil| CL[CoverLetterGenerator]
+    CL --> OG[OutreachGenerator<br/>séquentiel, lit le cache écrit par CL]
 
     GATE --> VB[_verbatim_report<br/>check déterministe, sans LLM]
-    PAR2 --> VB
+    OG --> VB
     VB --> W[ObsidianWriter.write]
     PDF --> W
     W --> V[(Vault Obsidian<br/>Markdown + PDF)]
@@ -116,9 +115,11 @@ flowchart TD
 
 Points clés du flux :
 - **Parallélisme** : l'analyse d'offre et la capture PDF tournent ensemble
-  (`gather`) ; idem lettre + outreach. Les erreurs PDF/lettre/outreach sont
-  *best-effort* (loggées, n'avortent pas l'analyse) ; seule l'erreur d'analyse
-  d'offre fait échouer le pipeline.
+  (`gather`). Lettre et outreach, elles, sont générées l'une après l'autre —
+  elles partagent le même préfixe de prompt (cache LLM), que le second appel
+  ne peut lire que si le premier l'a déjà écrit. Les erreurs PDF/lettre/outreach
+  sont *best-effort* (loggées, n'avortent pas l'analyse) ; seule l'erreur
+  d'analyse d'offre fait échouer le pipeline.
 - **Deux niveaux de dédup** : en mémoire (`UrlDeduplicator`, fenêtre 30 s, dans
   `main.py`) puis sur le vault (`url_already_analyzed`, `company_exists`).
   `--refresh` / `refresh=true` bypasse les deux.

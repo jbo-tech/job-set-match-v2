@@ -12,6 +12,7 @@ from app.models import (
     CareerFitAnalysis,
     CompetitiveProfile,
     JobSummary,
+    OutreachResult,
     ProfileMatchAssessment,
     ShouldApply,
     StrategicRecommendations,
@@ -230,3 +231,82 @@ async def test_run_deduplique_est_mesure(pipeline, tmp_path):
 
     statuses = [r["status"] for r in _run_records(tmp_path)]
     assert statuses == ["success", "deduplicated"]
+
+
+# --- Génération lettre + outreach (séquentielle) ----------------------------
+
+
+async def test_generation_echec_lettre_laisse_outreach_se_generer(pipeline, tmp_path):
+    pipeline.offer_analyzer.analyze = AsyncMock(
+        return_value=_make_analysis(decision=True)
+    )
+    pipeline.cover_letter_generator.generate = AsyncMock(
+        side_effect=RuntimeError("LLM KO")
+    )
+    pipeline.outreach_generator.generate = AsyncMock(return_value=OutreachResult())
+
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "success"
+    pipeline.outreach_generator.generate.assert_awaited_once()
+    (record,) = _run_records(tmp_path)
+    assert record["letter_generated"] is False
+    assert record["outreach_generated"] is True
+
+
+async def test_generation_echec_outreach_laisse_la_lettre_se_generer(
+    pipeline, tmp_path
+):
+    pipeline.offer_analyzer.analyze = AsyncMock(
+        return_value=_make_analysis(decision=True)
+    )
+    pipeline.cover_letter_generator.generate = AsyncMock(return_value="Lettre générée")
+    pipeline.outreach_generator.generate = AsyncMock(side_effect=RuntimeError("LLM KO"))
+
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "success"
+    pipeline.cover_letter_generator.generate.assert_awaited_once()
+    (record,) = _run_records(tmp_path)
+    assert record["letter_generated"] is True
+    assert record["outreach_generated"] is False
+
+
+async def test_generation_nominale_produit_lettre_et_outreach(pipeline, tmp_path):
+    pipeline.offer_analyzer.analyze = AsyncMock(
+        return_value=_make_analysis(decision=True)
+    )
+    pipeline.cover_letter_generator.generate = AsyncMock(return_value="Lettre générée")
+    pipeline.outreach_generator.generate = AsyncMock(return_value=OutreachResult())
+
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "success"
+    (record,) = _run_records(tmp_path)
+    assert record["letter_generated"] is True
+    assert record["outreach_generated"] is True
+
+
+async def test_generation_est_sequentielle_lettre_avant_outreach(pipeline):
+    """La lettre doit être appelée — et donc terminée, `await` étant bloquant —
+    avant que l'outreach ne démarre, pour que le second lise le cache écrit
+    par le premier."""
+    order = []
+
+    async def _fake_letter(*args, **kwargs):
+        order.append("letter")
+        return "Lettre générée"
+
+    async def _fake_outreach(*args, **kwargs):
+        order.append("outreach")
+        return OutreachResult()
+
+    pipeline.offer_analyzer.analyze = AsyncMock(
+        return_value=_make_analysis(decision=True)
+    )
+    pipeline.cover_letter_generator.generate = AsyncMock(side_effect=_fake_letter)
+    pipeline.outreach_generator.generate = AsyncMock(side_effect=_fake_outreach)
+
+    await pipeline.run(_make_request())
+
+    assert order == ["letter", "outreach"]

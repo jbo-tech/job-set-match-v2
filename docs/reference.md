@@ -104,11 +104,20 @@ recherches sans résultat) ; répartition `content_source`. Les cas de couvertur
 
 `Pipeline.run(request) -> AnalyzeResponse`. Enchaînement : fallback contenu →
 (`gather` analyse offre ‖ capture PDF) → analyse entreprise (sauf fiche existante)
-→ score gate → (`gather` lettre ‖ outreach si gate) → check verbatim → écriture vault.
+→ score gate → (lettre puis outreach, séquentiel si gate) → check verbatim →
+écriture vault.
 
 - **Best-effort** : PDF, entreprise, lettre, outreach échouent silencieusement
   (loggés, `None`). Seule une `AnalysisError` (analyse offre) renvoie
   `status="error"`.
+- **Génération séquentielle** : `_generate_all` attend la lettre puis lance
+  l'outreach — pas de `gather`. Les deux partagent le même préfixe de prompt
+  (bloc document), mis en cache côté LLM ; lancés en parallèle, chacun écrit
+  sa propre entrée de cache (`cache_create`) au lieu que le second lise celle
+  du premier (`cache_read`, 0,1× le tarif contre 1,25× pour une écriture) —
+  mesuré à 0,265 $ de surcoût sur un run de 0,346 $ (30/09/2026). Le gain de
+  parallélisme était marginal (lettre 16 s, outreach 1,3 s, étape mesurée à
+  17,63 s malgré le `gather`).
 - **Dédup** : `_maybe_fetch_fallback` ne fetch que si `needs_fetch` ou contenu
   `< MIN_CONTENT_LENGTH` (200), et ne retient le résultat que s'il est **plus long**
   que le contenu plugin — le contenu du plugin n'est donc jamais perdu.
