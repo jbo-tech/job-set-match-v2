@@ -90,3 +90,65 @@ def test_sans_boucle_entreprise_aucune_section_vide(capsys):
     runs_report.report([_run(company_step="cached"), _run(company_step="cached")])
 
     assert "--- Boucle entreprise" not in capsys.readouterr().out
+
+
+def _analyse_file(tmp_path, status: str):
+    """Un `.analyse.md` comme en écrit ObsidianWriter, avec son frontmatter."""
+    path = tmp_path / f"Acme - Poste - 2026-10-06-{status}.analyse.md"
+    path.write_text(
+        f"---\ntype: analyse\nstatus: {status}\nscore_total: 27.2\n---\n\n## Analyse\n",
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+def test_segmente_par_version_de_prompt(capsys):
+    """Deux versions mélangées dans une médiane effacent ce qu'on voulait comparer."""
+    runs = [
+        _run(prompt_version="aaaa1111", run_cost_usd=0.40),
+        _run(prompt_version="bbbb2222", run_cost_usd=0.10),
+    ]
+
+    runs_report.report(runs)
+    out = capsys.readouterr().out
+
+    assert "prompt_version aaaa1111" in out
+    assert "prompt_version bbbb2222" in out
+    assert out.count("--- Coût (USD)") == 2
+
+
+def test_une_seule_version_ne_change_rien(capsys):
+    runs_report.report([_run(prompt_version="aaaa1111"), _run(prompt_version="aaaa1111")])
+    out = capsys.readouterr().out
+
+    assert "prompt_version" not in out
+    assert out.count("--- Coût (USD)") == 1
+
+
+def test_issue_humaine_lit_le_status_du_frontmatter(capsys, tmp_path):
+    runs = [
+        _run(vault_path=_analyse_file(tmp_path, "applied")),
+        _run(vault_path=_analyse_file(tmp_path, "rejected")),
+    ]
+
+    runs_report.report(runs)
+    out = capsys.readouterr().out
+
+    assert "applied 1" in out
+    assert "rejected 1" in out
+    assert "decision=True" in out
+
+
+def test_issue_humaine_tolere_un_chemin_introuvable(capsys, tmp_path):
+    """Les runs antérieurs enregistraient un dossier : le rapport ne doit pas lever."""
+    runs = [
+        _run(vault_path=str(tmp_path / "absent.analyse.md")),
+        _run(vault_path=None),
+        _run(vault_path=_analyse_file(tmp_path, "pending")),
+    ]
+
+    runs_report.report(runs)
+    out = capsys.readouterr().out
+
+    assert "introuvable 2" in out
+    assert "pending 1" in out

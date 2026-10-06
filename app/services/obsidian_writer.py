@@ -73,7 +73,12 @@ class ObsidianWriter:
         offer_date: date | None = None,
         analysis_meta: dict | None = None,
     ) -> Path:
-        """Écrit les artefacts dans le vault. Retourne le chemin du dossier applications.
+        """Écrit les artefacts dans le vault. Retourne le chemin du fichier `.analyse.md`.
+
+        C'est ce fichier, et non le dossier applications, qui porte le seul
+        signal de qualité réel : le `status` mis à jour à la main dans Obsidian
+        (`pending` → `applied`/`interview`/`rejected`…). Le relier au run permet
+        de retrouver cette vérité terrain depuis `runs.jsonl`.
 
         `analysis_meta` (optionnel) : attribution de l'analyse — `prompt_version`,
         `model`, `temperature`, `cost_usd` — écrite dans le frontmatter `.analyse.md`.
@@ -90,7 +95,9 @@ class ObsidianWriter:
         ensure_within(self.apps_dir / slug, self.vault_root)
 
         self._write_offre_md(slug, result, url, offer_content, offer_date)
-        self._write_analyse_md(slug, result, url, offer_date, analysis_meta)
+        analyse_path = self._write_analyse_md(
+            slug, result, url, offer_date, analysis_meta
+        )
 
         if cover_letter or outreach:
             self._write_lettre_md(slug, result, cover_letter, outreach, offer_date)
@@ -101,8 +108,8 @@ class ObsidianWriter:
         if company_report:
             self._write_company_md(result.jobSummary.jobCompany, company_report)
 
-        logger.info("Écriture vault : %s", self.apps_dir / slug)
-        return self.apps_dir
+        logger.info("Écriture vault : %s", analyse_path)
+        return analyse_path
 
     def _write_offre_md(
         self,
@@ -142,7 +149,7 @@ class ObsidianWriter:
         url: str,
         offer_date: date,
         analysis_meta: dict | None = None,
-    ) -> None:
+    ) -> Path:
         target = self.apps_dir / f"{slug}.analyse.md"
         if target.exists():
             target = self._next_version(slug)
@@ -172,6 +179,7 @@ class ObsidianWriter:
                     frontmatter[key] = analysis_meta[key]
         body = _render_analyse_body(result)
         self._write_md(target, frontmatter, body)
+        return target
 
     def _write_lettre_md(
         self,

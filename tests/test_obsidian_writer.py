@@ -96,6 +96,22 @@ def test_write_creates_flat_artifacts(tmp_path: Path):
     assert (apps / f"{slug}.pdf").exists()
 
 
+def test_write_returns_the_analyse_file_path(tmp_path: Path):
+    """write() retourne le fichier .analyse.md, pas le dossier applications.
+
+    C'est ce chemin qui est journalisé dans runs.jsonl (`vault_path`) : il doit
+    pointer directement sur le fichier dont le frontmatter `status` constitue
+    la vérité terrain (mise à jour manuelle dans Obsidian).
+    """
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    result = _make_result()
+    analyse_path = writer.write(result, url="https://example.com/1", offer_date=date(2026, 4, 22))
+
+    assert analyse_path.name == "Acme Corp - Data Engineer - 2026-04-22.analyse.md"
+    assert analyse_path.exists()
+
+
 def test_slug_preserves_spaces_and_accents(tmp_path: Path):
     layout = _make_layout(tmp_path)
     writer = ObsidianWriter(layout)
@@ -317,8 +333,8 @@ def test_path_traversal_blocked(tmp_path: Path):
     layout = _make_layout(tmp_path)
     writer = ObsidianWriter(layout)
     result = _make_result(company="../../etc")
-    folder = writer.write(result, url="https://x.com/1", offer_date=date(2026, 4, 22))
-    assert str(folder.resolve()).startswith(str(layout.vault_root.resolve()))
+    analyse_path = writer.write(result, url="https://x.com/1", offer_date=date(2026, 4, 22))
+    assert str(analyse_path.resolve()).startswith(str(layout.vault_root.resolve()))
 
 
 def test_company_exists_true(tmp_path: Path):

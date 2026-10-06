@@ -14,6 +14,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import yaml
+
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "runs.jsonl"
 
 
@@ -38,6 +40,95 @@ def _quantiles(values: list[float]) -> str:
         f"med {statistics.median(values):7.2f}   "
         f"min {min(values):7.2f}   max {max(values):7.2f}   n={len(values)}"
     )
+
+
+def _print_quality(ok: list[dict]) -> None:
+    """Coût, dispersion des scores et contrat verbatim d'un ensemble de runs.
+
+    Extrait de `report` pour être appelé une fois par `prompt_version` quand le
+    lot en contient plusieurs.
+    """
+    print("\n--- Coût (USD)")
+    for field in ("analysis_cost_usd", "run_cost_usd"):
+        values = [r[field] for r in ok if r.get(field) is not None]
+        if values:
+            print(f"  {field:<16} {_quantiles(values)}   total {sum(values):.4f}")
+
+    print("\n--- Scores auto-attribués (dispersion, pas qualité)")
+    for key in ("career", "match", "success", "chance", "total"):
+        values = [r["scores"][key] for r in ok if r.get("scores", {}).get(key) is not None]
+        if values:
+            spread = f"écart-type {statistics.pstdev(values):.2f}" if len(values) > 1 else ""
+            print(f"  {key:<16} {_quantiles(values)}   {spread}")
+    decisions = Counter(r.get("scores", {}).get("decision") for r in ok)
+    gates = Counter(r.get("gate_passed") for r in ok)
+    print(f"  decision=True    {decisions.get(True, 0)}/{len(ok)}"
+          f"   |   porte franchie {gates.get(True, 0)}/{len(ok)}")
+
+    print("\n--- Contrat verbatim (part des extraits retrouvés dans l'offre)")
+    fields: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for run in ok:
+        for field, rep in (run.get("verbatim") or {}).items():
+            if rep.get("exact") is not None:
+                fields[field].append((rep["exact"], rep["coverage"]))
+    for field, pairs in fields.items():
+        exact = statistics.mean(p[0] for p in pairs)
+        coverage = statistics.mean(p[1] for p in pairs)
+        print(f"  {field:<18} exact {exact:.0%}   couverture {coverage:.0%}   n={len(pairs)}")
+    misses = [
+        (run.get("company_name", "?"), field, m)
+        for run in ok
+        for field, rep in (run.get("verbatim") or {}).items()
+        for m in rep.get("misses", [])
+    ]
+    if misses:
+        print(f"\n  {len(misses)} extraits sous le seuil — 10 premiers :")
+        for company, field, m in misses[:10]:
+            print(f"    [{company} / {field}] {m['coverage']:.2f}  {m['item'][:90]}")
+
+
+def _read_status(vault_path: str | None) -> str:
+    """Lit `status` dans le frontmatter de l'analyse pointée par un run.
+
+    Retourne `"introuvable"` quand le fichier n'existe pas : les runs antérieurs
+    au 2026-10-06 enregistraient un dossier et non un fichier, et un vault peut
+    avoir été déplacé. Un lot ne doit pas échouer pour ça.
+    """
+    if not vault_path:
+        return "introuvable"
+    path = Path(vault_path)
+    if not path.is_file():
+        return "introuvable"
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---"):
+        return "sans frontmatter"
+    _, _, rest = text.partition("---")
+    raw, _, _ = rest.partition("\n---")
+    try:
+        front = yaml.safe_load(raw) or {}
+    except yaml.YAMLError:
+        return "frontmatter illisible"
+    return str(front.get("status") or "sans status")
+
+
+def _print_human_outcome(ok: list[dict]) -> None:
+    """Croise la décision du modèle avec l'issue réelle, écrite à la main.
+
+    Le `status` du frontmatter est le seul signal de qualité du projet : il est
+    humain, différé de plusieurs semaines, et c'est le seul qui ne soit pas
+    auto-attribué par le modèle. Tant qu'il reste à `pending` partout, cette
+    section ne dit rien — c'est normal et attendu les premières semaines.
+    """
+    print("\n--- Issue humaine (frontmatter `status`, mis à jour à la main dans Obsidian)")
+    statuses = Counter(_read_status(r.get("vault_path")) for r in ok)
+    print("  " + "   ".join(f"{status} {count}" for status, count in statuses.most_common()))
+
+    crossed: dict[bool | None, Counter] = defaultdict(Counter)
+    for run in ok:
+        crossed[run.get("scores", {}).get("decision")][_read_status(run.get("vault_path"))] += 1
+    for decision, counts in sorted(crossed.items(), key=lambda kv: str(kv[0])):
+        detail = ", ".join(f"{status} {n}" for status, n in counts.most_common())
+        print(f"  decision={str(decision):<5} → {detail}")
 
 
 def report(runs: list[dict]) -> None:
@@ -88,43 +179,16 @@ def report(runs: list[dict]) -> None:
     ):
         print(f"  {stage:<16} {_quantiles(values)}")
 
-    print("\n--- Coût (USD)")
-    for field in ("analysis_cost_usd", "run_cost_usd"):
-        values = [r[field] for r in ok if r.get(field) is not None]
-        if values:
-            print(f"  {field:<16} {_quantiles(values)}   total {sum(values):.4f}")
-
-    print("\n--- Scores auto-attribués (dispersion, pas qualité)")
-    for key in ("career", "match", "success", "chance", "total"):
-        values = [r["scores"][key] for r in ok if r.get("scores", {}).get(key) is not None]
-        if values:
-            spread = f"écart-type {statistics.pstdev(values):.2f}" if len(values) > 1 else ""
-            print(f"  {key:<16} {_quantiles(values)}   {spread}")
-    decisions = Counter(r.get("scores", {}).get("decision") for r in ok)
-    gates = Counter(r.get("gate_passed") for r in ok)
-    print(f"  decision=True    {decisions.get(True, 0)}/{len(ok)}"
-          f"   |   porte franchie {gates.get(True, 0)}/{len(ok)}")
-
-    print("\n--- Contrat verbatim (part des extraits retrouvés dans l'offre)")
-    fields: dict[str, list[tuple[float, float]]] = defaultdict(list)
-    for run in ok:
-        for field, rep in (run.get("verbatim") or {}).items():
-            if rep.get("exact") is not None:
-                fields[field].append((rep["exact"], rep["coverage"]))
-    for field, pairs in fields.items():
-        exact = statistics.mean(p[0] for p in pairs)
-        coverage = statistics.mean(p[1] for p in pairs)
-        print(f"  {field:<18} exact {exact:.0%}   couverture {coverage:.0%}   n={len(pairs)}")
-    misses = [
-        (run.get("company_name", "?"), field, m)
-        for run in ok
-        for field, rep in (run.get("verbatim") or {}).items()
-        for m in rep.get("misses", [])
-    ]
-    if misses:
-        print(f"\n  {len(misses)} extraits sous le seuil — 10 premiers :")
-        for company, field, m in misses[:10]:
-            print(f"    [{company} / {field}] {m['coverage']:.2f}  {m['item'][:90]}")
+    # Segmentation par version de prompt : dès que le lot en contient plusieurs,
+    # les mélanger dans une médiane efface précisément ce qu'on voulait comparer.
+    versions = sorted({r["prompt_version"] for r in ok if r.get("prompt_version")})
+    if len(versions) > 1:
+        for version in versions:
+            subset = [r for r in ok if r.get("prompt_version") == version]
+            print(f"\n═══ prompt_version {version} — {len(subset)} runs")
+            _print_quality(subset)
+    else:
+        _print_quality(ok)
 
     print("\n--- Étapes best-effort")
     for field in ("pdf_captured", "letter_generated", "outreach_generated"):
@@ -145,6 +209,8 @@ def report(runs: list[dict]) -> None:
         print(f"  itérations           {_quantiles([float(i) for i in iters])}")
         print(f"  synthèse forcée      {forced}/{len(searched)} (limite atteinte)")
         print(f"  recherches Brave     {queries} au total, {empty} sans résultat")
+
+    _print_human_outcome(ok)
 
     sources = Counter(r.get("content_source") for r in ok)
     print(f"\n--- Source du contenu   {dict(sources)}")

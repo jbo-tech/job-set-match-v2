@@ -95,10 +95,15 @@ Agrège le journal de run (défaut : `runs.jsonl` à la racine) et imprime, dans
 l'ordre : répartition des `status` ; **latence par étape**, triée par médiane
 décroissante (l'étape la plus lourde en tête — celle à instrumenter plus finement) ;
 coût analyse seule vs run complet ; dispersion des scores + écart-type ; contrat
-verbatim par champ avec les 10 premiers `misses` lisibles ; taux de réussite des
-étapes best-effort, **boucle entreprise** (itérations, synthèse forcée,
-recherches sans résultat) ; répartition `content_source`. Les cas de couverture
-(`case`) sont listés séparément, hors agrégats. Aucun appel réseau, aucun coût.
+verbatim par champ avec les 10 premiers `misses` lisibles ; **issue humaine**
+(lit le `status` du frontmatter pointé par `vault_path` et le croise avec la
+`decision` du modèle ; fichier absent → « introuvable », sans faire échouer le
+rapport) ; taux de réussite des étapes best-effort ; **boucle entreprise**
+(itérations, synthèse forcée, recherches sans résultat) ; répartition
+`content_source`. Les cas de couverture (`case`) sont listés séparément, hors
+agrégats. Dès que le lot porte plus d'une `prompt_version`, coût, scores et
+verbatim sont affichés **par version** au lieu d'être fondus dans une médiane
+commune. Aucun appel réseau, aucun coût.
 
 ### Orchestrateur (`app/pipeline.py`)
 
@@ -144,7 +149,7 @@ recherches sans résultat) ; répartition `content_source`. Les cas de couvertur
 | `OutreachGenerator` | `generate(analysis, offer_content) -> OutreachResult` | Accroche LinkedIn + email + suggestions CV. `max_tokens=llm.max_tokens_outreach` (4096, clé config dédiée). |
 | `ContentFetcher` | `fetch_clean_text(url) -> str \| None` ; `capture_pdf(url) -> bytes \| None` | Anti-SSRF : `_validate_url` par **saut** (httpx `follow_redirects=False`, `MAX_REDIRECTS=5`) ; Playwright filtré par `_guard_route`. Limite DNS rebinding assumée. Browser Playwright lazy + persistant ; honore `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (Chromium système) si défini. `capture_pdf` attend `load` (pas `networkidle`, jamais atteint sur une page à chargement continu) puis un court délai de stabilisation (`PDF_STABILIZATION_DELAY_MS`) ; si la navigation expire quand même, le PDF est tenté malgré tout plutôt que de renvoyer `None`. |
 | `DocumentLoader` | `load() -> dict[str,str]` ; `build_system_blocks(instruction)` ; `build_system_text(instruction)` | Charge les docs perso du vault (glob) ; honore le flag `cache` par doc. **Ordre des blocs : docs cacheables (breakpoint), docs non cacheables, puis l'instruction du service — en dernier.** L'instruction diffère par service ; devant les documents, elle rompait le préfixe commun et chaque service payait sa propre écriture de cache (0,30 $ sur un run de 0,39 $, mesuré). Limite : le préfixe couvre outils + système, donc l'étape entreprise (qui a des outils) ne partage pas avec lettre/outreach. |
-| `ObsidianWriter` | `write(..., analysis_meta=None) -> Path` ; `company_exists` ; `url_already_analyzed` | Slug `Entreprise - Poste - Date` ; suffixe hash si `unknown`. `ensure_within` garde-fou path traversal. `analysis_meta` (optionnel) → écrit `prompt_version`/`model`/`temperature`/`cost_usd` au frontmatter `.analyse.md` (attribution, cf. ci-dessous). |
+| `ObsidianWriter` | `write(..., analysis_meta=None) -> Path` (le **fichier `.analyse.md`** écrit, pas le dossier — c'est lui qui porte le `status` humain, donc la jointure run ↔ vérité terrain) ; `company_exists` ; `url_already_analyzed` | Slug `Entreprise - Poste - Date` ; suffixe hash si `unknown`. `ensure_within` garde-fou path traversal. `analysis_meta` (optionnel) → écrit `prompt_version`/`model`/`temperature`/`cost_usd` au frontmatter `.analyse.md` (attribution, cf. ci-dessous). |
 | `BraveSearch` | (outil du CompanyAnalyzer) | Client REST httpx ; `BraveSearchError`. Désactivé si `BRAVE_API_KEY` vide. Émissions espacées d'au moins `MIN_INTERVAL_S` (1,1 s) : le plan gratuit tolère ~1 req/s, et deux recherches de la même itération partaient à 1 ms d'intervalle → `429`. Pas de reprise : un 429 remonte tel quel. |
 | `PromptLoader` | `load(key) -> str` | Vault (override) sinon constante Python. Fallbacks disponibles : `analysis`, `company`, `generation`, `outreach` — **pas** `context` (cf. code mort). En pratique : constantes Python (section `prompts` vide). |
 
@@ -167,7 +172,8 @@ Surchargeable par le paramètre `path` — les tests s'appuient sur un fixture
 Champs de la ligne : `ts`, `url`, `status`, `error`, `refresh`, `prompt_version`,
 `model`, `temperature`, `content_chars_in`, `content_chars_used`, `content_source`
 (`plugin|fetch`), `analysis_cost_usd`, `run_cost_usd`, `company_name`, `position`,
-`vault_path`, `company_step` (`cached|ok|failed`), `company_iterations`,
+`vault_path` (le fichier `.analyse.md`, pas le dossier), `company_step`
+(`cached|ok|failed`), `company_iterations`,
 `company_searches` (les requêtes Brave en clair), `company_forced_final`,
 `company_empty_results`, `pdf_captured`, `letter_generated`,
 `outreach_generated`, `gate_passed`, `scores`, `verbatim`, `durations_s`.

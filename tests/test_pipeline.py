@@ -1,6 +1,7 @@
 """Tests pour Pipeline — cache entité, flag refresh, flux principal."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -187,6 +188,23 @@ async def test_run_reussi_ecrit_une_ligne_mesuree(pipeline, tmp_path):
     assert record["company_searches"] == ["Acme entreprise"]
     assert record["company_forced_final"] is False
     assert record["company_empty_results"] == 0
+
+
+async def test_vault_path_pointe_le_fichier_analyse(pipeline, tmp_path):
+    """La ligne de run et la réponse portent le fichier .analyse.md, pas le dossier.
+
+    C'est ce fichier qui porte le `status` mis à jour à la main dans Obsidian —
+    la seule vérité terrain du projet. Un `vault_path` de dossier serait inutilisable
+    pour la retrouver.
+    """
+    response = await pipeline.run(_make_request())
+
+    assert response.vault_path is not None
+    assert response.vault_path.endswith(".analyse.md")
+    assert Path(response.vault_path).exists()
+
+    (record,) = _run_records(tmp_path)
+    assert record["vault_path"] == response.vault_path
 
 
 async def test_run_company_echec_conserve_les_stats_de_boucle(pipeline, tmp_path):
