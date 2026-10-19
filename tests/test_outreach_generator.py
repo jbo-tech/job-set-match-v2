@@ -160,3 +160,69 @@ async def test_generate_handles_partial_result():
 
     assert result.accroche_linkedin == "Hello"
     assert result.suggestions_cv.mots_cles == []
+
+
+_TRAILING_COMMA_RESPONSE = """{
+  "accroche_linkedin": "Bonjour",
+  "email_introduction": {
+    "objet": "Candidature IT Project Manager, Data Applications – J-B Olivier",
+    "corps": "Bonjour,\\n\\n…Cordialement,\\nJean-Baptiste Olivier",
+  },
+  "suggestions_cv": {"mots_cles": ["Python",]}
+}"""
+
+
+async def _generate_from(text: str):
+    c = _client()
+    c.complete.return_value = _text_response(text)
+    gen = OutreachGenerator(c, _doc_loader(), prompt="P")
+    return await gen.generate(_analysis(), "Offre")
+
+
+async def test_generate_repairs_trailing_comma(caplog):
+    result = await _generate_from(_TRAILING_COMMA_RESPONSE)
+
+    assert result.email_introduction.objet.endswith("J-B Olivier")
+    assert result.email_introduction.corps.endswith("Jean-Baptiste Olivier")
+    assert result.suggestions_cv.mots_cles == ["Python"]
+    assert "réparée" in caplog.text
+
+
+async def test_repair_preserves_comma_inside_string():
+    text = (
+        '{"accroche_linkedin": "a", "email_introduction": '
+        '{"objet": "o", "corps": "Cordialement, }",}, "suggestions_cv": {}}'
+    )
+    result = await _generate_from(text)
+
+    assert result.email_introduction.corps == "Cordialement, }"
+
+
+async def test_repair_respects_escaped_quotes_and_backslashes():
+    text = (
+        '{"accroche_linkedin": "dit \\"oui, ]\\" puis C:\\\\, }", '
+        '"email_introduction": {"objet": "o", "corps": "c",}, '
+        '"suggestions_cv": {}}'
+    )
+    result = await _generate_from(text)
+
+    assert result.accroche_linkedin == 'dit "oui, ]" puis C:\\, }'
+    assert result.email_introduction.corps == "c"
+
+
+async def test_generate_raises_on_unrepairable_json():
+    text = '{"accroche_linkedin": "a", "email_introduction": {"objet": "o",},'
+
+    with pytest.raises(OutreachError, match="parsable"):
+        await _generate_from(text)
+
+
+async def test_error_log_is_centered_on_error_position(caplog):
+    padding = "x" * 2000
+    text = '{"accroche_linkedin": "' + padding + '", "suggestions_cv": [1 2]}'
+
+    with pytest.raises(OutreachError):
+        await _generate_from(text)
+
+    assert "position" in caplog.text
+    assert "[1 2]" in caplog.text

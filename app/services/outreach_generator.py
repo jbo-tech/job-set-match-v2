@@ -80,7 +80,7 @@ class OutreachGenerator:
             logger.error(
                 "Échec parsing JSON outreach : %s\n--- raw ---\n%s",
                 e,
-                response.text[:1000],
+                _error_excerpt(response.text, e),
             )
             raise OutreachError(f"Réponse outreach non parsable : {e}") from e
 
@@ -95,11 +95,62 @@ def _extract_json(text: str) -> dict[str, Any]:
 
     fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     if fence:
-        return json.loads(fence.group(1))
+        candidate = fence.group(1)
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if not (start >= 0 and end > start):
+            raise ValueError("Aucun JSON trouvé dans la réponse outreach")
+        candidate = text[start : end + 1]
 
-    start = text.find("{")
-    end = text.rfind("}")
-    if start >= 0 and end > start:
-        return json.loads(text[start : end + 1])
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError as e:
+        # Dernier recours : virgules traînantes (sortie complète mais non conforme)
+        repaired = _strip_trailing_commas(candidate)
+        if repaired == candidate:
+            raise
+        try:
+            data = json.loads(repaired)
+        except json.JSONDecodeError:
+            raise e from None
+        logger.warning("Réponse outreach réparée (virgule traînante supprimée)")
+        return data
 
-    raise ValueError("Aucun JSON trouvé dans la réponse outreach")
+
+def _strip_trailing_commas(text: str) -> str:
+    """Supprime les virgules suivies seulement d'espaces puis de } ou ].
+
+    Scanner conscient des chaînes : le contenu des chaînes JSON (y compris
+    les échappements \\" et \\\\) n'est jamais modifié.
+    """
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    for i, ch in enumerate(text):
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == ",":
+            rest = text[i + 1 :].lstrip()
+            if rest[:1] in ("}", "]"):
+                continue
+        out.append(ch)
+    return "".join(out)
+
+
+def _error_excerpt(text: str, error: Exception, radius: int = 300) -> str:
+    """Extrait de la réponse brute centré sur la position de l'erreur JSON."""
+    pos = getattr(error, "pos", None)
+    if not isinstance(pos, int):
+        return text[:1000]
+    window = text[max(0, pos - radius) : pos + radius]
+    return f"[position {pos} sur {len(text)} caractères]\n{window}"
