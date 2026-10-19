@@ -38,6 +38,7 @@ class LLMResponse:
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     model: str = ""
+    # "tool_use", "max_tokens" (sortie coupée par la limite) ou "end_turn".
     stop_reason: str = ""
 
 

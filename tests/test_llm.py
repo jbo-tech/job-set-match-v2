@@ -108,6 +108,20 @@ class TestAnthropicClient:
         assert r.tool_calls[0].arguments == {"query": "Acme Corp"}
         assert r.stop_reason == "tool_use"
 
+    def test_to_llm_response_signale_la_troncature(self):
+        """Une sortie coupée par la limite de jetons doit se nommer."""
+        raw = SimpleNamespace(
+            content=[SimpleNamespace(type="text", text='{"incomplet": ')],
+            usage=SimpleNamespace(
+                input_tokens=10, output_tokens=8192,
+                cache_creation_input_tokens=0, cache_read_input_tokens=0,
+            ),
+            model="claude-sonnet-4-20250514",
+            stop_reason="max_tokens",
+        )
+        r = _to_llm_response(raw)
+        assert r.stop_reason == "max_tokens"
+
     async def test_complete_uses_system_blocks_when_provided(self):
         with patch("app.llm.anthropic_client.AsyncAnthropic") as mock_cls:
             mock_anthropic = MagicMock()
@@ -243,6 +257,22 @@ class TestOpenAIClient:
         assert r.tool_calls[0].name == "brave_search"
         assert r.tool_calls[0].arguments == {"query": "Acme"}
         assert r.stop_reason == "tool_use"
+
+    def test_to_llm_response_signale_la_troncature(self):
+        """`finish_reason: length` est la troncature côté compatible OpenAI."""
+        raw = SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content='{"incomplet": ', tool_calls=None),
+                finish_reason="length",
+            )],
+            usage=SimpleNamespace(
+                prompt_tokens=10, completion_tokens=8192,
+                prompt_tokens_details=None,
+            ),
+            model="deepseek/deepseek-v4-pro-0813",
+        )
+        r = _oai_to_llm_response(raw)
+        assert r.stop_reason == "max_tokens"
 
     def test_to_llm_response_no_usage(self):
         raw = SimpleNamespace(

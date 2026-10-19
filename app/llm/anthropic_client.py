@@ -158,7 +158,12 @@ def _to_llm_response(response) -> LLMResponse:
         cache_read_tokens=getattr(usage_obj, "cache_read_input_tokens", 0) or 0,
     )
 
-    stop_reason = "tool_use" if response.stop_reason == "tool_use" else "end_turn"
+    if response.stop_reason == "tool_use":
+        stop_reason = "tool_use"
+    elif response.stop_reason == "max_tokens":
+        stop_reason = "max_tokens"
+    else:
+        stop_reason = "end_turn"
 
     return LLMResponse(
         text="\n".join(text_parts).strip(),

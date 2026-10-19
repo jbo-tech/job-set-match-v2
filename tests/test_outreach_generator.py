@@ -210,6 +210,24 @@ async def test_repair_respects_escaped_quotes_and_backslashes():
     assert result.email_introduction.corps == "c"
 
 
+async def test_generate_names_the_truncation(caplog):
+    """Même garde que dans offer_analyzer, côté outreach."""
+    c = _client()
+    c.complete.return_value = LLMResponse(
+        text='{"accroche_linkedin": "Bonjour',
+        usage=Usage(input_tokens=100, output_tokens=4096),
+        model="claude-test",
+        stop_reason="max_tokens",
+    )
+    gen = OutreachGenerator(c, _doc_loader(), prompt="P", max_tokens=4096)
+
+    with pytest.raises(OutreachError) as excinfo:
+        await gen.generate(_analysis(), "Offre")
+
+    assert "max_tokens" in str(excinfo.value)
+    assert "4096" in str(excinfo.value)
+
+
 async def test_generate_raises_on_unrepairable_json():
     text = '{"accroche_linkedin": "a", "email_introduction": {"objet": "o",},'
 

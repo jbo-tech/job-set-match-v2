@@ -70,6 +70,16 @@ class OfferAnalyzer:
         if not response.text:
             raise AnalysisError("Réponse LLM vide ou inattendue")
 
+        # Une sortie coupée par `max_tokens` produit un JSON incomplet. Sans ce
+        # contrôle, l'échec se présente comme une erreur de syntaxe JSON à une
+        # position arbitraire, ce qui envoie chercher le défaut au mauvais endroit.
+        if response.stop_reason == "max_tokens":
+            raise AnalysisError(
+                f"Réponse coupée par max_tokens ({self.max_tokens}) : "
+                f"{response.usage.output_tokens} jetons produits, JSON incomplet. "
+                "Relever `llm.max_tokens` dans config.yaml."
+            )
+
         try:
             data = _extract_json(response.text)
             return AnalysisResult.model_validate(data)

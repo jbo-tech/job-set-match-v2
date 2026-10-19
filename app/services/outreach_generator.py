@@ -73,6 +73,15 @@ class OutreachGenerator:
         if not response.text:
             raise OutreachError("Réponse LLM vide pour l'outreach")
 
+        # Même raison que dans offer_analyzer : un JSON coupé par la limite de
+        # jetons doit se nommer, pas se déguiser en erreur de syntaxe.
+        if response.stop_reason == "max_tokens":
+            raise OutreachError(
+                f"Réponse coupée par max_tokens ({self.max_tokens}) : "
+                f"{response.usage.output_tokens} jetons produits, JSON incomplet. "
+                "Relever `llm.max_tokens_outreach` dans config.yaml."
+            )
+
         try:
             data = _extract_json(response.text)
             return OutreachResult.model_validate(data)
