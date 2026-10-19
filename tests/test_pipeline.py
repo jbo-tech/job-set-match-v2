@@ -152,6 +152,17 @@ async def test_refresh_bypasses_company_cache(pipeline):
     pipeline.company_analyzer.analyze.assert_awaited_once()
 
 
+async def test_refresh_writes_company_report_as_new_version(pipeline):
+    companies = pipeline.obsidian_writer.companies_dir
+    companies.mkdir(parents=True)
+    (companies / "Acme Corp.md").write_text("# Ancien rapport")
+
+    await pipeline.run(_make_request(refresh=True))
+
+    assert (companies / "Acme Corp.md").read_text() == "# Ancien rapport"
+    assert (companies / "Acme Corp.v2.md").exists()
+
+
 async def test_url_cache_checked_before_analysis(pipeline):
     await pipeline.run(_make_request())
     pipeline.offer_analyzer.analyze.reset_mock()

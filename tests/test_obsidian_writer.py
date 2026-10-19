@@ -326,6 +326,69 @@ def test_company_md_not_overwritten(tmp_path: Path):
     assert "V1" in (companies / "Acme Corp.md").read_text()
 
 
+def _write_report(writer, report: str, refresh: bool, n: int = 1) -> None:
+    writer.write(
+        _make_result(),
+        url=f"https://x.com/{n}",
+        company_report=report,
+        offer_date=date(2026, 4, 22),
+        refresh=refresh,
+    )
+
+
+def test_company_md_absent_created_without_refresh(tmp_path: Path):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+
+    _write_report(writer, "RAPPORT", refresh=False)
+
+    companies = layout.vault_root / "02_Companies"
+    assert (companies / "Acme Corp.md").read_text() == "RAPPORT"
+
+
+def test_company_md_present_without_refresh_is_skipped(tmp_path: Path):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    companies = layout.vault_root / "02_Companies"
+    companies.mkdir()
+    (companies / "Acme Corp.md").write_text("ORIGINAL")
+
+    _write_report(writer, "NOUVEAU", refresh=False)
+
+    assert (companies / "Acme Corp.md").read_text() == "ORIGINAL"
+    assert [f.name for f in companies.iterdir()] == ["Acme Corp.md"]
+
+
+def test_company_md_present_with_refresh_writes_new_version(tmp_path: Path, caplog):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    companies = layout.vault_root / "02_Companies"
+    companies.mkdir()
+    original = "ORIGINAL annoté à la main\n".encode("utf-8")
+    (companies / "Acme Corp.md").write_bytes(original)
+
+    with caplog.at_level("WARNING"):
+        _write_report(writer, "NOUVEAU", refresh=True)
+
+    assert (companies / "Acme Corp.md").read_bytes() == original
+    assert (companies / "Acme Corp.v2.md").read_text() == "NOUVEAU"
+    assert "Acme Corp.v2.md" in caplog.text
+
+
+def test_company_md_successive_refresh_make_distinct_versions(tmp_path: Path):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    companies = layout.vault_root / "02_Companies"
+    _write_report(writer, "V1", refresh=False)
+
+    _write_report(writer, "V2", refresh=True, n=2)
+    _write_report(writer, "V3", refresh=True, n=3)
+
+    assert (companies / "Acme Corp.md").read_text() == "V1"
+    assert (companies / "Acme Corp.v2.md").read_text() == "V2"
+    assert (companies / "Acme Corp.v3.md").read_text() == "V3"
+
+
 # --- Sécurité ---
 
 

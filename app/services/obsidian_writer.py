@@ -72,6 +72,7 @@ class ObsidianWriter:
         pdf_bytes: bytes | None = None,
         offer_date: date | None = None,
         analysis_meta: dict | None = None,
+        refresh: bool = False,
     ) -> Path:
         """Écrit les artefacts dans le vault. Retourne le chemin du fichier `.analyse.md`.
 
@@ -82,6 +83,10 @@ class ObsidianWriter:
 
         `analysis_meta` (optionnel) : attribution de l'analyse — `prompt_version`,
         `model`, `temperature`, `cost_usd` — écrite dans le frontmatter `.analyse.md`.
+
+        `refresh` : sur un run de rafraîchissement, une fiche entité déjà présente
+        n'est pas écrasée (annotations manuelles possibles) ; le nouveau rapport
+        est écrit en version (`{Entreprise}.v2.md`, `.v3.md`…).
         """
         offer_date = offer_date or date.today()
         company = vault_slug(result.jobSummary.jobCompany, max_length=80)
@@ -106,7 +111,9 @@ class ObsidianWriter:
             (self.apps_dir / f"{slug}.pdf").write_bytes(pdf_bytes)
 
         if company_report:
-            self._write_company_md(result.jobSummary.jobCompany, company_report)
+            self._write_company_md(
+                result.jobSummary.jobCompany, company_report, refresh=refresh
+            )
 
         logger.info("Écriture vault : %s", analyse_path)
         return analyse_path
@@ -152,7 +159,7 @@ class ObsidianWriter:
     ) -> Path:
         target = self.apps_dir / f"{slug}.analyse.md"
         if target.exists():
-            target = self._next_version(slug)
+            target = self._next_version(self.apps_dir / f"{slug}.analyse")
 
         js = result.jobSummary
         sr = result.strategicRecommendations
@@ -211,25 +218,40 @@ class ObsidianWriter:
 
         self._write_md(target, frontmatter, body)
 
-    def _write_company_md(self, company_name: str, report: str) -> None:
-        """Écrit la fiche entité dans 02_Companies/ si elle n'existe pas."""
+    def _write_company_md(
+        self, company_name: str, report: str, refresh: bool = False
+    ) -> None:
+        """Écrit la fiche entité dans 02_Companies/.
+
+        Fiche absente : création. Fiche présente : skip, sauf `refresh` où le
+        rapport est écrit en nouvelle version, l'originale restant intacte.
+        """
         self.companies_dir.mkdir(parents=True, exist_ok=True)
         filename = f"{vault_slug(company_name)}.md"
         target = self.companies_dir / filename
         if target.exists():
-            logger.info("Fiche entité existante, skip : %s", target.name)
+            if not refresh:
+                logger.info("Fiche entité existante, skip : %s", target.name)
+                return
+            target = self._next_version(self.companies_dir / vault_slug(company_name))
+            target.write_text(report, encoding="utf-8")
             return
         target.write_text(report, encoding="utf-8")
         logger.info("Fiche entité créée : %s", target.name)
 
-    def _next_version(self, slug: str) -> Path:
-        """Trouve le prochain suffixe de version pour .analyse.vN.md."""
+    @staticmethod
+    def _next_version(base: Path) -> Path:
+        """Trouve le prochain fichier libre `{base}.vN.md` (N >= 2).
+
+        `base` est le chemin sans suffixe de version ni extension
+        (`.../{slug}.analyse` ou `.../{Entreprise}`).
+        """
         for i in range(2, 100):
-            candidate = self.apps_dir / f"{slug}.analyse.v{i}.md"
+            candidate = base.with_name(f"{base.name}.v{i}.md")
             if not candidate.exists():
-                logger.warning("Analyse déjà existante — versioning : %s", candidate.name)
+                logger.warning("Fichier déjà existant — versioning : %s", candidate.name)
                 return candidate
-        raise RuntimeError(f"Trop de versions d'analyse pour {slug}")
+        raise RuntimeError(f"Trop de versions pour {base.name}")
 
     @staticmethod
     def _read_frontmatter(path: Path) -> dict | None:

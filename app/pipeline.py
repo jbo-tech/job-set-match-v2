@@ -195,6 +195,7 @@ class Pipeline:
                         "temperature": self.analysis_temperature,
                         "cost_usd": analysis_cost,
                     },
+                    refresh=refresh,
                 )
 
             run_cost = round(get_stats().cost_usd - cost_before, 6)
