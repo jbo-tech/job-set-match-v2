@@ -23,6 +23,7 @@ env/
 *.log
 *.log.*
 runs.jsonl
+runs.jsonl.*
 
 # Captures locales
 *.pdf
