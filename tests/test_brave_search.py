@@ -207,3 +207,57 @@ async def test_rate_limiter_spaces_concurrent_calls(fake_clock, sleep_calls):
     assert all(
         delay == pytest.approx(brave_search.MIN_INTERVAL_S) for delay in sleep_calls
     )
+
+
+class _SequencedClient(_MockAsyncClient):
+    """Client simulé qui rejoue une suite de réponses et compte les appels."""
+
+    def __init__(self, responses: list[_MockResponse], calls: list[str]) -> None:
+        super().__init__()
+        self._responses = responses
+        self._calls = calls
+
+    async def get(self, *args, **kwargs):
+        self._calls.append(kwargs["params"]["q"])
+        return self._responses[len(self._calls) - 1]
+
+
+def _patch_sequence(monkeypatch, responses: list[_MockResponse]) -> list[str]:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda *a, **kw: _SequencedClient(responses, calls)
+    )
+    return calls
+
+
+async def test_brave_search_retries_once_on_429(monkeypatch, sleep_calls):
+    payload = {"web": {"results": [{"title": "T", "description": "D", "url": "u"}]}}
+    calls = _patch_sequence(
+        monkeypatch, [_MockResponse(429), _MockResponse(200, payload)]
+    )
+
+    result = await brave_web_search("acme", api_key="fake-key")
+
+    assert result == "- T — D (u)"
+    assert len(calls) == 2
+    # L'attente de la nouvelle tentative passe par le limiteur partagé.
+    assert sleep_calls == [pytest.approx(brave_search.MIN_INTERVAL_S)]
+
+
+async def test_brave_search_gives_up_after_two_429(monkeypatch, sleep_calls):
+    calls = _patch_sequence(monkeypatch, [_MockResponse(429), _MockResponse(429)])
+
+    with pytest.raises(BraveSearchError, match="HTTP error"):
+        await brave_web_search("acme", api_key="fake-key")
+
+    assert len(calls) == 2
+
+
+async def test_brave_search_does_not_retry_on_500(monkeypatch, sleep_calls):
+    calls = _patch_sequence(monkeypatch, [_MockResponse(500), _MockResponse(200)])
+
+    with pytest.raises(BraveSearchError, match="HTTP error"):
+        await brave_web_search("acme", api_key="fake-key")
+
+    assert len(calls) == 1
+    assert sleep_calls == []

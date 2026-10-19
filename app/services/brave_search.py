@@ -14,9 +14,12 @@ logger = logging.getLogger(__name__)
 
 BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 
-# Le plan gratuit Brave Search accepte ~1 requête/seconde ; marge de 10 %
-# pour absorber la gigue d'ordonnancement asyncio.
-MIN_INTERVAL_S = 1.1
+# Le plan gratuit Brave Search accepte ~1 requête/seconde, mais la gigue réseau
+# fait parfois arriver deux appels à moins d'une seconde côté serveur. Mesure
+# (run du 2026-10-19) : 1,1 s est insuffisant, un 429 est apparu pour un écart
+# de 1,159 s à l'émission alors que 1,185 s et 1,23 s sont passés. Le seuil
+# réel est juste au-dessus de 1,16 s ; 1,5 s laisse une marge sûre.
+MIN_INTERVAL_S = 1.5
 
 _rate_limit_lock = asyncio.Lock()
 _last_call_monotonic: float | None = None
@@ -45,6 +48,21 @@ async def _wait_for_rate_limit() -> None:
         _last_call_monotonic = now
 
 
+async def _fetch(query: str, api_key: str, count: int, timeout: float) -> dict:
+    """Émet un appel HTTP unique vers Brave et retourne le JSON de la réponse."""
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.get(
+            BRAVE_ENDPOINT,
+            headers={
+                "Accept": "application/json",
+                "X-Subscription-Token": api_key,
+            },
+            params={"q": query, "count": count, "safesearch": "off"},
+        )
+        response.raise_for_status()
+        return response.json()
+
+
 async def brave_web_search(
     query: str,
     api_key: str,
@@ -64,17 +82,19 @@ async def brave_web_search(
     await _wait_for_rate_limit()
 
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(
-                BRAVE_ENDPOINT,
-                headers={
-                    "Accept": "application/json",
-                    "X-Subscription-Token": api_key,
-                },
-                params={"q": query, "count": count, "safesearch": "off"},
+        try:
+            data = await _fetch(query, api_key, count, timeout)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code != 429:
+                raise
+            # Une seule nouvelle tentative, sur 429 uniquement.
+            logger.warning(
+                "Brave Search 429 sur '%s' : une nouvelle tentative, "
+                "après le prochain créneau du limiteur",
+                query,
             )
-            response.raise_for_status()
-            data = response.json()
+            await _wait_for_rate_limit()
+            data = await _fetch(query, api_key, count, timeout)
     except (httpx.HTTPError, httpx.TimeoutException) as e:
         logger.warning("Brave Search échec sur '%s' : %s", query, e)
         raise BraveSearchError(f"Brave Search HTTP error : {e}") from e
