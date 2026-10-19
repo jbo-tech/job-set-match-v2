@@ -328,3 +328,51 @@ async def test_generation_est_sequentielle_lettre_avant_outreach(pipeline):
     await pipeline.run(_make_request())
 
     assert order == ["letter", "outreach"]
+
+
+async def test_echec_outreach_consigne_la_cause_dans_la_ligne_de_run(pipeline, tmp_path):
+    pipeline.offer_analyzer.analyze = AsyncMock(
+        return_value=_make_analysis(decision=True)
+    )
+    pipeline.cover_letter_generator.generate = AsyncMock(return_value="Lettre générée")
+    pipeline.outreach_generator.generate = AsyncMock(
+        side_effect=ValueError("JSON invalide à la ligne 3")
+    )
+
+    await pipeline.run(_make_request())
+
+    (record,) = _run_records(tmp_path)
+    assert record["outreach_generated"] is False
+    assert "ValueError" in record["outreach_error"]
+    assert "JSON invalide" in record["outreach_error"]
+    assert "letter_error" not in record
+
+
+async def test_generation_reussie_n_ecrit_aucun_champ_d_erreur(pipeline, tmp_path):
+    pipeline.offer_analyzer.analyze = AsyncMock(
+        return_value=_make_analysis(decision=True)
+    )
+    pipeline.cover_letter_generator.generate = AsyncMock(return_value="Lettre générée")
+    pipeline.outreach_generator.generate = AsyncMock(return_value=OutreachResult())
+
+    await pipeline.run(_make_request())
+
+    (record,) = _run_records(tmp_path)
+    assert "letter_error" not in record
+    assert "outreach_error" not in record
+
+
+async def test_cause_d_echec_est_tronquee_a_300_caracteres(pipeline, tmp_path):
+    pipeline.offer_analyzer.analyze = AsyncMock(
+        return_value=_make_analysis(decision=True)
+    )
+    pipeline.cover_letter_generator.generate = AsyncMock(
+        side_effect=RuntimeError("x" * 1000)
+    )
+    pipeline.outreach_generator.generate = AsyncMock(return_value=OutreachResult())
+
+    await pipeline.run(_make_request())
+
+    (record,) = _run_records(tmp_path)
+    assert len(record["letter_error"]) == 300
+    assert record["letter_error"].startswith("RuntimeError: xxx")

@@ -34,6 +34,7 @@ from app.utils.verbatim import check_items
 logger = logging.getLogger(__name__)
 
 MIN_CONTENT_LENGTH = 200
+ERROR_CAUSE_MAX_CHARS = 300
 
 
 class Pipeline:
@@ -168,7 +169,10 @@ class Pipeline:
             outreach = None
             if should_generate_letter:
                 with recorder.stage("generation"):
-                    cover_letter, outreach = await self._generate_all(analysis, content)
+                    cover_letter, outreach, generation_errors = await self._generate_all(
+                        analysis, content
+                    )
+                recorder.set(**generation_errors)
             recorder.set(
                 letter_generated=cover_letter is not None,
                 outreach_generated=outreach is not None,
@@ -307,7 +311,7 @@ class Pipeline:
 
     async def _generate_all(
         self, analysis: AnalysisResult, offer_content: str
-    ) -> tuple[str | None, OutreachResult | None]:
+    ) -> tuple[str | None, OutreachResult | None, dict[str, str]]:
         """Génère lettre puis outreach, l'une après l'autre (best-effort).
 
         Séquentiel et non parallèle : les deux appels partagent le même
@@ -316,31 +320,51 @@ class Pipeline:
         temps (`asyncio.gather`) fait payer deux écritures de cache au lieu
         d'une écriture suivie d'une lecture. La lettre part donc en premier
         pour que l'outreach, ensuite, lise le cache qu'elle vient d'écrire.
-        """
-        cover_letter = await self._generate_cover_letter(analysis, offer_content)
-        outreach = await self._generate_outreach(analysis, offer_content)
 
-        return cover_letter, outreach
+        Le dernier élément porte la cause des échecs pour la ligne de run
+        (`letter_error`, `outreach_error`) : une clé n'est présente que si
+        l'étape a échoué.
+        """
+        cover_letter, letter_error = await self._generate_cover_letter(analysis, offer_content)
+        outreach, outreach_error = await self._generate_outreach(analysis, offer_content)
+
+        errors: dict[str, str] = {}
+        if letter_error:
+            errors["letter_error"] = letter_error
+        if outreach_error:
+            errors["outreach_error"] = outreach_error
+        return cover_letter, outreach, errors
 
     async def _generate_cover_letter(
         self, analysis: AnalysisResult, offer_content: str
-    ) -> str | None:
-        """Génère la lettre de motivation (best-effort)."""
+    ) -> tuple[str | None, str | None]:
+        """Génère la lettre de motivation (best-effort).
+
+        Retourne (lettre, cause de l'échec) : la cause est None si tout va bien.
+        """
         try:
-            return await self.cover_letter_generator.generate(analysis, offer_content)
+            return await self.cover_letter_generator.generate(analysis, offer_content), None
         except Exception as e:
             logger.warning("CoverLetterGenerator échec : %s", e)
-            return None
+            return None, _error_cause(e)
 
     async def _generate_outreach(
         self, analysis: AnalysisResult, offer_content: str
-    ) -> OutreachResult | None:
-        """Génère les artefacts d'approche (best-effort)."""
+    ) -> tuple[OutreachResult | None, str | None]:
+        """Génère les artefacts d'approche (best-effort).
+
+        Retourne (outreach, cause de l'échec) : la cause est None si tout va bien.
+        """
         try:
-            return await self.outreach_generator.generate(analysis, offer_content)
+            return await self.outreach_generator.generate(analysis, offer_content), None
         except Exception as e:
             logger.warning("OutreachGenerator échec : %s", e)
-            return None
+            return None, _error_cause(e)
+
+
+def _error_cause(error: Exception) -> str:
+    """Type et message de l'exception, tronqués : le message de parsing JSON est long."""
+    return f"{type(error).__name__}: {error}"[:ERROR_CAUSE_MAX_CHARS]
 
 
 def _score_fields(result: AnalysisResult) -> dict:

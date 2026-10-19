@@ -196,6 +196,16 @@ def report(runs: list[dict]) -> None:
         print(f"  {field:<20} {hits}/{len(ok)}")
     print(f"  company_step         {dict(Counter(r.get('company_step') for r in ok))}")
 
+    # Le ratio dit combien d'étapes ont échoué, pas pourquoi : sur un lot, la
+    # cause (parsing, timeout, refus) appelle des corrections différentes.
+    for field in ("letter_error", "outreach_error"):
+        causes = Counter(r[field] for r in ok if r.get(field))
+        if causes:
+            print(f"\n--- Causes d'échec : {field}")
+            for cause, count in causes.most_common():
+                short = cause if len(cause) <= 90 else cause[:89] + "…"
+                print(f"  {count:>3} run(s)   {short}")
+
     # La boucle entreprise est l'étape la plus lourde du run : savoir si elle
     # converge (le modèle conclut en 2-3 tours) ou si elle sature (limite
     # atteinte puis synthèse forcée) appelle des corrections opposées.
