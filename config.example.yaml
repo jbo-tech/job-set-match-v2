@@ -8,7 +8,6 @@ vault:
   paths:
     applications: 03_Applications
     companies: 02_Companies
-    archive: 03_Applications/_Archive_V1
 
   personal_docs:
     cv:

@@ -94,7 +94,6 @@ class ServerConfig(BaseModel):
     port: int = 8000
 
 
-_PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 _CONFIG_DIR = Path.home() / ".config" / "jobset-match"
 
 

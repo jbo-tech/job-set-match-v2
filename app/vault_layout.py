@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import glob
 import logging
-from functools import lru_cache
 from pathlib import Path
 
 from pydantic import BaseModel, Field, model_validator
@@ -32,7 +31,6 @@ class VaultPaths(BaseModel):
 
     applications: str = "04_Applications"
     companies: str = "02_Companies"
-    archive: str = "04_Applications/_Archive_V1"
 
 
 class VaultLayout(BaseModel):
@@ -81,11 +79,3 @@ class VaultLayout(BaseModel):
         if key not in self.prompts:
             raise KeyError(f"Prompt inconnu : {key}")
         return self.vault_root / self.prompts[key]
-
-
-@lru_cache
-def get_vault_layout() -> VaultLayout:
-    """Instance VaultLayout unique (cached) lue depuis config.yaml."""
-    from app.config import get_app_config
-
-    return get_app_config().vault
