@@ -254,7 +254,6 @@ app/                          # Backend FastAPI + logique metier
     __init__.py               # Re-exporte les constantes de prompts
     analysis.py               # ANALYSIS_PROMPT — grille d'evaluation offre/profil (JSON)
     company.py                # COMPANY_PROMPT — template rapport entreprise (Markdown)
-    context.py                # CONTEXT_PROMPT — (reserve, non utilise dans le MVP)
     generation.py             # GENERATION_PROMPT — template lettre de motivation
     outreach.py               # OUTREACH_PROMPT — accroche LinkedIn, email intro, suggestions CV
 

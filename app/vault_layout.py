@@ -83,13 +83,6 @@ class VaultLayout(BaseModel):
         return self.vault_root / self.prompts[key]
 
 
-def load_vault_layout(yaml_path: Path | str = "config.yaml") -> VaultLayout:
-    """Charge la section vault depuis config.yaml."""
-    from app.config import load_app_config
-
-    return load_app_config(yaml_path).vault
-
-
 @lru_cache
 def get_vault_layout() -> VaultLayout:
     """Instance VaultLayout unique (cached) lue depuis config.yaml."""
