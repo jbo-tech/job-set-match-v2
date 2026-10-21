@@ -14,7 +14,7 @@ cp config.example.yaml ~/.config/jobset-match/config.yaml   # config métier (ou
 uv run python -m app.main --serve [--reload] # dev server (host/port depuis config.yaml)
 uv run uvicorn app.main:app --reload --port 8010  # echappatoire : port force, config ignoree
 ./install.sh                                 # setup complet (idempotent)
-uv run pytest                                # tests (284 tests)
+uv run pytest                                # tests (281 tests)
 uv run python -m app.main <URL> [fichier] [--refresh] [--temperature 0.5]  # mode CLI
 uv run python scripts/runs_report.py         # agrège runs.jsonl (latence, coût, verbatim)
 uv run playwright install chromium           # setup Playwright (si bundle dispo ; sinon fallback chromium système)
@@ -54,7 +54,7 @@ app/               # backend FastAPI + logique metier
   services/        # offer_analyzer, company_analyzer, cover_letter, outreach_generator,
                    # content_fetcher, document_loader, obsidian_writer, brave_search,
                    # prompt_loader
-  utils/           # dedup, paths (safe_slug + vault_slug), token_logger, pricing,
+  utils/           # dedup, paths (vault_slug + ensure_within), token_logger, pricing,
                    # run_log (durées par étape → runs.jsonl), verbatim (check déterministe)
 scripts/           # runs_report.py — agrégation du journal de run
 plugin/            # extension Firefox (manifest.json, extract.js, popup, service_worker)
