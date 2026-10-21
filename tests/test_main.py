@@ -77,6 +77,42 @@ def test_cli_main_missing_file_exits_cleanly(monkeypatch, capsys, app_config):
     assert "Traceback" not in err
 
 
+def test_cli_main_missing_file_error_shows_resolved_path(
+    monkeypatch, capsys, app_config, tmp_path
+):
+    """Le message d'erreur mentionne le chemin résolu, tilde développé."""
+    monkeypatch.setattr(app_main, "get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(app_main, "Pipeline", MagicMock())
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    with pytest.raises(SystemExit):
+        asyncio.run(app_main._cli_main("https://example.com/job", "~/absent.txt"))
+
+    err = capsys.readouterr().err
+    assert "introuvable : ~/absent.txt" in err
+    assert f"résolu en {tmp_path / 'absent.txt'}" in err
+
+
+def test_cli_main_expands_tilde_in_content_path(monkeypatch, tmp_path, app_config):
+    """Un chemin `~/offre.txt` est développé vers HOME avant lecture."""
+    (tmp_path / "offre.txt").write_text("contenu de l'offre", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake_pipeline = MagicMock()
+    fake_pipeline.run = AsyncMock(
+        return_value=MagicMock(model_dump_json=lambda indent: "{}")
+    )
+    fake_pipeline.content_fetcher.close = AsyncMock()
+    monkeypatch.setattr(app_main, "get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(app_main, "Pipeline", lambda *a, **k: fake_pipeline)
+
+    asyncio.run(app_main._cli_main("https://example.com/job", "~/offre.txt"))
+
+    request = fake_pipeline.run.await_args.args[0]
+    assert request.content == "contenu de l'offre"
+
+
 def test_cli_main_directory_instead_of_file_exits_cleanly(
     monkeypatch, capsys, app_config, tmp_path
 ):

@@ -141,10 +141,16 @@ async def _cli_main(
     pipeline = Pipeline(settings, app_config)
 
     if content_path:
+        # Le tilde n'est développé que par le shell, pas par Path.
+        resolved_path = Path(content_path).expanduser().resolve()
         try:
-            content = Path(content_path).read_text(encoding="utf-8")
+            content = resolved_path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            print(f"Erreur : fichier introuvable : {content_path}", file=sys.stderr)
+            print(
+                f"Erreur : fichier introuvable : {content_path} "
+                f"(résolu en {resolved_path})",
+                file=sys.stderr,
+            )
             sys.exit(1)
         except IsADirectoryError:
             print(

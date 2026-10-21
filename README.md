@@ -62,7 +62,7 @@ uv run uvicorn app.main:app --reload --port 8010
 ### CLI
 
 ```bash
-# Depuis un fichier
+# Depuis un fichier (chemin relatif au répertoire courant, ou avec ~)
 uv run python -m app.main https://example.com/offre chemin/offre.txt
 
 # Depuis stdin
