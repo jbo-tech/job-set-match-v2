@@ -167,7 +167,10 @@ class CompanyAnalyzer:
                 "content": (
                     "Tu as atteint la limite de recherches. Produis maintenant "
                     "le rapport final en markdown avec les informations déjà collectées. "
-                    "Ne fais plus de recherche."
+                    "Ne fais plus de recherche. Le rapport doit commencer par le "
+                    "bloc frontmatter YAML (secteur, taille, maturite_data, "
+                    "score_culture ; null si l'information n'est pas trouvée), "
+                    "suivi du rapport markdown."
                 ),
             })
             final = await self.client.complete(

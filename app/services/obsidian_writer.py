@@ -14,6 +14,7 @@ Garde-fous :
 
 import hashlib
 import logging
+import re
 from datetime import date
 from pathlib import Path
 
@@ -24,6 +25,11 @@ from app.utils.paths import ensure_within, vault_slug
 from app.vault_layout import VaultLayout
 
 logger = logging.getLogger(__name__)
+
+# Clés de métadonnées acceptées dans le frontmatter du rapport d'entreprise.
+_COMPANY_META_KEYS = ("secteur", "taille", "maturite_data", "score_culture")
+_COMPANY_SIZES = ("TPE", "PME", "ETI", "grand groupe")
+_FRONTMATTER_RE = re.compile(r"\A\s*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
 
 
 class ObsidianWriter:
@@ -233,9 +239,9 @@ class ObsidianWriter:
         Fiche absente : création. Fiche présente : skip, sauf `refresh` où le
         rapport est écrit en nouvelle version, l'originale restant intacte.
 
-        Le frontmatter est minimal (type, nom, slug, analyzed_at) : le rapport
-        est du texte libre, donc secteur, taille, etc. exigeraient une sortie
-        structurée du modèle (hors périmètre).
+        Le frontmatter porte type, nom, slug, analyzed_at (écrits par le code,
+        jamais écrasés) puis secteur, taille, maturite_data, score_culture
+        extraits du bloc YAML qui ouvre le rapport, s'il est présent et valide.
         """
         self.companies_dir.mkdir(parents=True, exist_ok=True)
         filename = f"{vault_slug(company_name)}.md"
@@ -246,15 +252,56 @@ class ObsidianWriter:
             "slug": vault_slug(company_name),
             "analyzed_at": offer_date,
         }
-        if target.exists():
+        is_new = not target.exists()
+        if not is_new:
             if not refresh:
                 logger.info("Fiche entité existante, skip : %s", target.name)
                 return
             target = self._next_version(self.companies_dir / vault_slug(company_name))
-            self._write_md(target, frontmatter, report)
+        meta, report = self._split_company_report(report)
+        self._write_md(target, {**meta, **frontmatter}, report)
+        if not is_new:
             return
-        self._write_md(target, frontmatter, report)
         logger.info("Fiche entité créée : %s", target.name)
+
+    @staticmethod
+    def _split_company_report(report: str) -> tuple[dict, str]:
+        """Sépare le bloc frontmatter du rapport et valide ses métadonnées.
+
+        Retourne (métadonnées retenues, corps). Sans bloc exploitable, retourne
+        ({}, rapport inchangé) : cette étape ne doit jamais faire échouer l'écriture.
+        """
+        match = _FRONTMATTER_RE.match(report)
+        if match is None:
+            logger.info(
+                "Rapport d'entreprise sans métadonnées (pas de bloc frontmatter)"
+            )
+            return {}, report
+        try:
+            raw = yaml.safe_load(match.group(1))
+        except yaml.YAMLError as exc:
+            logger.info(
+                "Rapport d'entreprise sans métadonnées (YAML illisible : %s)", exc
+            )
+            return {}, report
+        if not isinstance(raw, dict):
+            logger.info("Rapport d'entreprise sans métadonnées (bloc non mappé)")
+            return {}, report
+
+        meta: dict = {}
+        for key, value in raw.items():
+            if key not in _COMPANY_META_KEYS:
+                logger.warning(
+                    "Clé de métadonnées ignorée (hors liste blanche) : %s", key
+                )
+                continue
+            if value is not None and not _is_valid_company_meta(key, value):
+                logger.warning(
+                    "Métadonnée hors domaine, remplacée par null : %s=%r", key, value
+                )
+                value = None
+            meta[key] = value
+        return meta, report[match.end() :].lstrip("\n")
 
     @staticmethod
     def _next_version(base: Path) -> Path:
@@ -266,7 +313,9 @@ class ObsidianWriter:
         for i in range(2, 100):
             candidate = base.with_name(f"{base.name}.v{i}.md")
             if not candidate.exists():
-                logger.warning("Fichier déjà existant — versioning : %s", candidate.name)
+                logger.warning(
+                    "Fichier déjà existant — versioning : %s", candidate.name
+                )
                 return candidate
         raise RuntimeError(f"Trop de versions pour {base.name}")
 
@@ -292,9 +341,25 @@ class ObsidianWriter:
         path.write_text(content, encoding="utf-8")
 
 
+def _is_valid_company_meta(key: str, value: object) -> bool:
+    """Vérifie qu'une valeur non nulle appartient au domaine de sa clé."""
+    if key == "secteur":
+        return isinstance(value, str) and bool(value.strip())
+    if key == "taille":
+        return value in _COMPANY_SIZES
+    if isinstance(value, bool):
+        return False
+    if key == "maturite_data":
+        return isinstance(value, int) and 1 <= value <= 5
+    if key == "score_culture":
+        return isinstance(value, (int, float)) and 0 <= value <= 10
+    return False
+
+
 def _extract_domain(url: str) -> str:
     """Extrait le domaine d'une URL."""
     from urllib.parse import urlparse
+
     try:
         return urlparse(url).netloc
     except Exception:
@@ -318,7 +383,12 @@ def _render_outreach(outreach: OutreachResult) -> str:
             parts.append(f"{email.corps}\n")
 
     cv = outreach.suggestions_cv
-    has_cv = cv.mots_cles or cv.experiences_a_valoriser or cv.competences_a_mettre_en_avant or cv.ajustements_recommandes
+    has_cv = (
+        cv.mots_cles
+        or cv.experiences_a_valoriser
+        or cv.competences_a_mettre_en_avant
+        or cv.ajustements_recommandes
+    )
     if has_cv:
         parts.append("## Suggestions CV\n")
         if cv.mots_cles:
@@ -367,12 +437,16 @@ def _render_analyse_body(result: AnalysisResult) -> str:
     parts.append("")
 
     parts.append("## Adéquation du profil\n")
-    parts.append(f"**Note** : {result.profileMatchAssessment.matchCompatibilityRating}/10\n")
+    parts.append(
+        f"**Note** : {result.profileMatchAssessment.matchCompatibilityRating}/10\n"
+    )
     parts.extend(f"- {c}" for c in result.profileMatchAssessment.profileMatchAnalysis)
     parts.append("")
 
     parts.append("## Probabilité de succès\n")
-    parts.append(f"**Note** : {result.competitiveProfile.successProbabilityRating}/10\n")
+    parts.append(
+        f"**Note** : {result.competitiveProfile.successProbabilityRating}/10\n"
+    )
     parts.extend(f"- {c}" for c in result.competitiveProfile.competitiveAnalysis)
     parts.append("")
 
@@ -404,8 +478,12 @@ def _render_analyse_body(result: AnalysisResult) -> str:
         parts.append(f"{sr.interviewFocusAreas}\n")
 
     parts.append("## Sources\n")
-    parts.append(f"- [[{result.jobSummary.jobCompany} - {result.jobSummary.jobTitle}.offre]]\n")
+    parts.append(
+        f"- [[{result.jobSummary.jobCompany} - {result.jobSummary.jobTitle}.offre]]\n"
+    )
 
-    parts.append("<!-- ZONE LIBRE — annotations manuelles ci-dessous, jamais touchée par l'app -->\n")
+    parts.append(
+        "<!-- ZONE LIBRE — annotations manuelles ci-dessous, jamais touchée par l'app -->\n"
+    )
 
     return "\n".join(parts)

@@ -571,3 +571,109 @@ def test_lettre_outreach_only(tmp_path: Path):
     content = (apps / "Acme Corp - Data Engineer - 2026-05-24.lettre.md").read_text()
     assert "## Accroche LinkedIn" in content
     assert "## Lettre de motivation" not in content
+# --- Company : métadonnées du frontmatter ---
+
+_GOOD_BLOCK = (
+    '---\nsecteur: "ESN"\ntaille: "ETI"\nmaturite_data: 3\nscore_culture: 6.5\n---\n\n'
+)
+_BODY = "### I. Identity Card\nContenu du rapport\n"
+
+
+def _company_fm(tmp_path: Path, report: str):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    _write_report(writer, report, refresh=False)
+    return _split_md((layout.vault_root / "02_Companies" / "Acme Corp.md").read_text())
+
+
+def test_company_meta_well_formed(tmp_path: Path):
+    fm, body = _company_fm(tmp_path, _GOOD_BLOCK + _BODY)
+    assert fm == {
+        "secteur": "ESN",
+        "taille": "ETI",
+        "maturite_data": 3,
+        "score_culture": 6.5,
+        "type": "entreprise",
+        "nom": "Acme Corp",
+        "slug": "Acme Corp",
+        "analyzed_at": date(2026, 4, 22),
+    }
+    assert body == _BODY
+
+
+def test_company_meta_code_keys_win(tmp_path: Path, caplog):
+    block = (
+        "---\ntype: pirate\nnom: Autre\nslug: autre\nanalyzed_at: 1999-01-01\n"
+        "secteur: ESN\n---\n\n"
+    )
+    with caplog.at_level("WARNING"):
+        fm, body = _company_fm(tmp_path, block + _BODY)
+    assert fm["type"] == "entreprise"
+    assert fm["nom"] == "Acme Corp"
+    assert fm["slug"] == "Acme Corp"
+    assert fm["analyzed_at"] == date(2026, 4, 22)
+    assert fm["secteur"] == "ESN"
+    for key in ("type", "nom", "slug", "analyzed_at"):
+        assert key in caplog.text
+    assert body == _BODY
+
+
+def test_company_meta_unknown_key_ignored(tmp_path: Path, caplog):
+    with caplog.at_level("WARNING"):
+        fm, _ = _company_fm(tmp_path, "---\nsecteur: ESN\ncouleur: bleu\n---\n" + _BODY)
+    assert "couleur" not in fm
+    assert "couleur" in caplog.text
+
+
+def test_company_meta_out_of_domain_becomes_null(tmp_path: Path, caplog):
+    block = (
+        "---\nsecteur: ESN\ntaille: géant\nmaturite_data: 7\nscore_culture: 42\n---\n"
+    )
+    with caplog.at_level("WARNING"):
+        fm, body = _company_fm(tmp_path, block + _BODY)
+    assert fm["secteur"] == "ESN"
+    assert fm["taille"] is None
+    assert fm["maturite_data"] is None
+    assert fm["score_culture"] is None
+    for needle in ("taille", "géant", "maturite_data", "7", "score_culture", "42"):
+        assert needle in caplog.text
+    assert body == _BODY
+
+
+def test_company_meta_null_kept_without_warning(tmp_path: Path, caplog):
+    with caplog.at_level("WARNING"):
+        fm, _ = _company_fm(
+            tmp_path, "---\nsecteur: null\nscore_culture: null\n---\n" + _BODY
+        )
+    assert fm["secteur"] is None and fm["score_culture"] is None
+    assert caplog.text == ""
+
+
+def test_company_meta_absent_block_writes_as_before(tmp_path: Path, caplog):
+    with caplog.at_level("INFO"):
+        fm, body = _company_fm(tmp_path, _BODY)
+    assert list(fm) == ["type", "nom", "slug", "analyzed_at"]
+    assert body == _BODY
+    assert "sans métadonnées" in caplog.text
+
+
+def test_company_meta_invalid_yaml_writes_as_before(tmp_path: Path, caplog):
+    report = "---\nsecteur: [ouvert\n: : :\n---\n" + _BODY
+    with caplog.at_level("INFO"):
+        fm, body = _company_fm(tmp_path, report)
+    assert list(fm) == ["type", "nom", "slug", "analyzed_at"]
+    assert body == report
+    assert "sans métadonnées" in caplog.text
+
+
+def test_company_meta_applies_to_refresh_version(tmp_path: Path):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    _write_report(writer, "V1", refresh=False)
+    _write_report(writer, _GOOD_BLOCK + _BODY, refresh=True, n=2)
+    companies = layout.vault_root / "02_Companies"
+    assert (companies / "Acme Corp.md").read_text().endswith("V1")
+    fm, body = _split_md((companies / "Acme Corp.v2.md").read_text())
+    assert fm["secteur"] == "ESN" and fm["maturite_data"] == 3
+    assert fm["type"] == "entreprise"
+    assert body == _BODY

@@ -19,6 +19,31 @@ You are assisting a professional with analyzing potential target companies for c
 3. Score each section using the provided scales
 4. Format your response in French using the structure below
 
+## Output contract (mandatory)
+
+The report MUST START with a YAML frontmatter block, delimited by `---` lines, with exactly these four keys and no other. Then comes the markdown report, in the structure below. This block is required in every case, including a short or final report. Nothing may precede it (no title, no code fence).
+
+- `secteur`: short string, the company's real sector (e.g. "ESN", "Retail alimentaire", "Administration publique").
+- `taille`: one value among `TPE`, `PME`, `ETI`, `grand groupe`.
+- `maturite_data`: integer from 1 to 5, data maturity of the company:
+  - 1 = no identifiable data function
+  - 2 = isolated data activity (a few people or ad hoc reporting), no dedicated team
+  - 3 = dedicated data team and an established stack, limited scope
+  - 4 = data embedded in several business lines, explicit roles and tools
+  - 5 = structured data organization, explicit positions (CDO/Head of Data, data teams) and tools
+- `score_culture`: number from 0 to 10, one decimal, fit between the company's observed culture (job offers, employee testimonials, values, openness to atypical profiles) and the candidate's profile as described in the personal documents provided. The score rests on those two sources only.
+
+Honesty rule: if a piece of information is not found, write `null`. Never guess.
+
+Example:
+
+---
+secteur: "ESN"
+taille: "ETI"
+maturite_data: 3
+score_culture: 6.5
+---
+
 ## Analysis Template
 
 <output format>
