@@ -270,7 +270,7 @@ app/                          # Backend FastAPI + logique metier
 
   utils/
     dedup.py                  # Anti-doublon URL par fenetre temporelle (30s)
-    paths.py                  # Slugify (safe_slug, vault_slug) + protection path traversal
+    paths.py                  # Slug vault (vault_slug) + protection path traversal
     pricing.py                # Resolution dynamique des couts tokens via pricing.json
     prompt_version.py         # Empreinte auto d'un prompt (attribution des analyses)
     run_log.py                # Journal de run — duree par etape, une ligne JSONL par analyse

@@ -1,37 +1,10 @@
-"""Tests pour app.utils.paths : safe_slug, vault_slug et ensure_within."""
+"""Tests pour app.utils.paths : vault_slug et ensure_within."""
 
 from pathlib import Path
 
 import pytest
 
-from app.utils.paths import ensure_within, safe_slug, vault_slug
-
-
-# --- safe_slug ---------------------------------------------------------------
-
-
-def test_safe_slug_basic():
-    assert safe_slug("Acme Corp") == "Acme-Corp"
-
-
-def test_safe_slug_special_chars_removed():
-    assert safe_slug("Data Engineer / Senior") == "Data-Engineer-Senior"
-
-
-def test_safe_slug_traversal_attempt():
-    # Le slugify doit éliminer les caractères dangereux comme ../
-    result = safe_slug("../../../etc/passwd")
-    assert "/" not in result
-    assert ".." not in result
-
-
-def test_safe_slug_empty_uses_fallback():
-    assert safe_slug("", fallback="default") == "default"
-    assert safe_slug("///", fallback="default") == "default"
-
-
-def test_safe_slug_accents():
-    assert safe_slug("Société Générale") == "Societe-Generale"
+from app.utils.paths import ensure_within, vault_slug
 
 
 # --- vault_slug --------------------------------------------------------------

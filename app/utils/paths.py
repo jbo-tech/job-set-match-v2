@@ -1,9 +1,7 @@
-"""Helpers de manipulation de chemins — slugify et protection path traversal."""
+"""Helpers de manipulation de chemins — slug vault et protection path traversal."""
 
 import re
 from pathlib import Path
-
-from slugify import slugify as _slugify
 
 # Caractères interdits dans les noms de fichiers (Windows + Obsidian)
 _UNSAFE_CHARS = str.maketrans({
@@ -17,15 +15,6 @@ _UNSAFE_CHARS = str.maketrans({
     ">": "",
     '"': "'",
 })
-
-
-def safe_slug(value: str, fallback: str = "unknown") -> str:
-    """Slugifie une chaîne pour usage en nom de fichier/dossier.
-
-    Retourne `fallback` si le résultat est vide.
-    """
-    result = _slugify(value, max_length=80, lowercase=False, separator="-")
-    return result or fallback
 
 
 def vault_slug(value: str, max_length: int = 80) -> str:
