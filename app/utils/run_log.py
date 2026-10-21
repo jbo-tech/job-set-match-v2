@@ -79,6 +79,10 @@ class RunRecorder:
             record["case"] = case
         try:
             with self.path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        except OSError as e:
+                # `default=str` : un champ non sérialisable (Path, date, modèle
+                # pydantic) dégrade la valeur en texte au lieu de lever.
+                f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+        except Exception as e:
+            # Le journal est une mesure, pas une étape du pipeline : quoi qu'il
+            # arrive ici, le run (déjà écrit dans le vault) ne doit pas échouer.
             logger.warning("Écriture runs.jsonl impossible : %s", e)

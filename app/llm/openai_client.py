@@ -176,8 +176,16 @@ def _to_llm_response(response) -> LLMResponse:
         if details:
             cache_read = getattr(details, "cached_tokens", 0) or 0
 
+    prompt_tokens = (getattr(usage_obj, "prompt_tokens", 0) or 0) if usage_obj else 0
+    # Chez OpenAI (et les fournisseurs compatibles), `prompt_tokens` INCLUT déjà
+    # les jetons lus en cache. `Usage.input_tokens` doit ne porter que l'entrée
+    # non mise en cache (comme chez Anthropic), sinon le calcul de coût facture
+    # ces jetons deux fois : au tarif plein puis au tarif cache. Le `max` borne
+    # une donnée fournisseur incohérente (cache > prompt).
+    uncached_input = max(prompt_tokens - cache_read, 0)
+
     usage = Usage(
-        input_tokens=getattr(usage_obj, "prompt_tokens", 0) if usage_obj else 0,
+        input_tokens=uncached_input,
         output_tokens=getattr(usage_obj, "completion_tokens", 0) if usage_obj else 0,
         cache_creation_tokens=cache_creation,
         cache_read_tokens=cache_read,

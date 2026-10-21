@@ -226,9 +226,38 @@ class TestOpenAIClient:
         assert r.text == "Hello"
         assert r.tool_calls == []
         assert r.stop_reason == "end_turn"
-        assert r.usage.input_tokens == 10
+        # prompt_tokens inclut le cache : l'entrée non cachée est 10 - 5.
+        assert r.usage.input_tokens == 5
         assert r.usage.output_tokens == 20
         assert r.usage.cache_read_tokens == 5
+
+    def test_usage_openai_exclut_le_cache_de_input_tokens(self):
+        raw = SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content="ok", tool_calls=None),
+            )],
+            usage=SimpleNamespace(
+                prompt_tokens=30000, completion_tokens=100,
+                prompt_tokens_details=SimpleNamespace(cached_tokens=24000),
+            ),
+            model="gpt-4o-mini",
+        )
+        usage = _oai_to_llm_response(raw).usage
+        assert usage.input_tokens == 6000
+        assert usage.cache_read_tokens == 24000
+
+    def test_usage_openai_incoherent_ne_devient_pas_negatif(self):
+        raw = SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content="ok", tool_calls=None),
+            )],
+            usage=SimpleNamespace(
+                prompt_tokens=100, completion_tokens=1,
+                prompt_tokens_details=SimpleNamespace(cached_tokens=500),
+            ),
+            model="gpt-4o-mini",
+        )
+        assert _oai_to_llm_response(raw).usage.input_tokens == 0
 
     def test_to_llm_response_tool_calls(self):
         raw = SimpleNamespace(

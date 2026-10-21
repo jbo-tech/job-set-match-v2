@@ -109,9 +109,11 @@ def _read_status(vault_path: str | None) -> str:
     if not vault_path:
         return "introuvable"
     path = Path(vault_path)
-    if not path.is_file():
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        # Absent, dossier, permissions, lien cassé, encodage invalide.
         return "introuvable"
-    text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):
         return "sans frontmatter"
     _, _, rest = text.partition("---")
@@ -132,12 +134,14 @@ def _print_human_outcome(ok: list[dict]) -> None:
     section ne dit rien — c'est normal et attendu les premières semaines.
     """
     print("\n--- Issue humaine (frontmatter `status`, mis à jour à la main dans Obsidian)")
-    statuses = Counter(_read_status(r.get("vault_path")) for r in ok)
+    # Chaque fichier n'est lu qu'une fois : le statut sert aux deux tableaux.
+    run_statuses = [(r, _read_status(r.get("vault_path"))) for r in ok]
+    statuses = Counter(status for _, status in run_statuses)
     print("  " + "   ".join(f"{status} {count}" for status, count in statuses.most_common()))
 
     crossed: dict[bool | None, Counter] = defaultdict(Counter)
-    for run in ok:
-        crossed[run.get("scores", {}).get("decision")][_read_status(run.get("vault_path"))] += 1
+    for run, status in run_statuses:
+        crossed[run.get("scores", {}).get("decision")][status] += 1
     for decision, counts in sorted(crossed.items(), key=lambda kv: str(kv[0])):
         detail = ", ".join(f"{status} {n}" for status, n in counts.most_common())
         print(f"  decision={str(decision):<5} → {detail}")
@@ -228,11 +232,12 @@ def report(runs: list[dict]) -> None:
         iters = [r["company_iterations"] for r in searched]
         forced = sum(1 for r in searched if r.get("company_forced_final"))
         empty = sum(r.get("company_empty_results", 0) for r in searched)
+        errors = sum(r.get("company_search_errors", 0) for r in searched)
         queries = sum(len(r.get("company_searches") or []) for r in searched)
         print("\n--- Boucle entreprise")
         print(f"  itérations           {_quantiles([float(i) for i in iters])}")
         print(f"  synthèse forcée      {forced}/{len(searched)} (limite atteinte)")
-        print(f"  recherches Brave     {queries} au total, {empty} sans résultat")
+        print(f"  recherches Brave     {queries} au total, {empty} sans résultat, {errors} en erreur")
 
     _print_human_outcome(ok)
 

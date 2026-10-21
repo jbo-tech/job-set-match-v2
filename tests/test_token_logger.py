@@ -60,6 +60,27 @@ def test_cache_dominates_the_cost_of_a_cached_call():
     assert cost > 5 * cost_without_cache
 
 
+def test_fully_cached_call_is_not_billed_at_full_input_rate():
+    """Appel OpenAI entièrement en cache : 30 000 prompt_tokens dont 30 000 cachés."""
+    from types import SimpleNamespace
+
+    from app.llm.openai_client import _to_llm_response
+
+    raw = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=None))],
+        usage=SimpleNamespace(
+            prompt_tokens=30_000, completion_tokens=0,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=30_000),
+        ),
+        model="gpt-4o-mini",
+    )
+
+    cost = log_usage(_to_llm_response(raw).usage, "analysis", MODEL)
+
+    assert cost == pytest.approx(30_000 * 1e-07)
+    assert cost < 30_000 * 1e-06
+
+
 def test_stats_accumulate_across_calls():
     log_usage(Usage(input_tokens=10, cache_read_tokens=1_000), "analysis", MODEL)
     log_usage(Usage(input_tokens=20, cache_creation_tokens=2_000), "company.iter1", MODEL)

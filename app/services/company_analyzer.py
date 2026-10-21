@@ -80,7 +80,7 @@ class CompanyAnalyzer:
         et n'apparaît dans le message que s'il est renseigné.
 
         Les stats (`company_iterations`, `company_searches`,
-        `company_forced_final`, `company_empty_results`) sont retournées y
+        `company_forced_final`, `company_empty_results`, `company_search_errors`) sont retournées y
         compris quand la boucle échoue ou retourne `None` : un échec qui a
         consommé 5 itérations est précisément ce qu'on veut pouvoir observer
         dans `runs.jsonl`.
@@ -90,6 +90,7 @@ class CompanyAnalyzer:
             "company_searches": [],
             "company_forced_final": False,
             "company_empty_results": 0,
+            "company_search_errors": 0,
         }
 
         if not company_name or not company_name.strip():
@@ -206,7 +207,7 @@ class CompanyAnalyzer:
                     stats["company_empty_results"] += 1
                 results.append(ToolResult(tool_call_id=tc.id, content=content))
             except BraveSearchError as e:
-                stats["company_empty_results"] += 1
+                stats["company_search_errors"] += 1
                 results.append(ToolResult(
                     tool_call_id=tc.id,
                     content=f"Erreur Brave Search : {e}",

@@ -330,6 +330,7 @@ class Pipeline:
                 "company_searches": [],
                 "company_forced_final": False,
                 "company_empty_results": 0,
+                "company_search_errors": 0,
             }
 
     async def _generate_all(

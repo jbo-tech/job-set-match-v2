@@ -80,6 +80,30 @@ def test_une_ecriture_impossible_ne_leve_pas(tmp_path):
     recorder.write()
 
 
+def test_champ_non_serialisable_n_empeche_pas_l_ecriture(tmp_path):
+    from datetime import date
+    from pathlib import Path
+
+    path = tmp_path / "runs.jsonl"
+    recorder = RunRecorder("https://example.com", path=path)
+    recorder.set(vault_path=Path("/tmp/x"), day=date(2026, 10, 21))
+    recorder.write()
+
+    (record,) = _read(path)
+    assert record["vault_path"] == "/tmp/x"
+    assert record["day"] == "2026-10-21"
+
+
+def test_write_n_leve_jamais_meme_sur_erreur_inattendue(tmp_path, monkeypatch):
+    import app.utils.run_log as run_log
+
+    def boom(*a, **k):
+        raise ValueError("inattendu")
+
+    monkeypatch.setattr(run_log.json, "dumps", boom)
+    RunRecorder("https://example.com", path=tmp_path / "runs.jsonl").write()
+
+
 def test_etiquette_lot_et_cas_depuis_l_environnement(tmp_path, monkeypatch):
     """Le lot de mesure s'étiquette par l'environnement du serveur, pas par l'API."""
     monkeypatch.setenv("JSM_RUN_LOT", "baseline-2026-09")

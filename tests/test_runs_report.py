@@ -82,7 +82,16 @@ def test_la_boucle_entreprise_est_resumee(capsys):
 
     assert "--- Boucle entreprise" in out
     assert "synthèse forcée      1/2" in out
-    assert "7 au total, 2 sans résultat" in out
+    assert "7 au total, 2 sans résultat, 0 en erreur" in out
+
+
+def test_les_erreurs_brave_sont_distinguees_des_resultats_vides(capsys):
+    runs = [_run(company_iterations=2, company_searches=["q1", "q2"],
+                 company_empty_results=0, company_search_errors=2)]
+
+    runs_report.report(runs)
+
+    assert "2 au total, 0 sans résultat, 2 en erreur" in capsys.readouterr().out
 
 
 def test_sans_boucle_entreprise_aucune_section_vide(capsys):
@@ -137,6 +146,30 @@ def test_issue_humaine_lit_le_status_du_frontmatter(capsys, tmp_path):
     assert "applied 1" in out
     assert "rejected 1" in out
     assert "decision=True" in out
+
+
+def test_issue_humaine_tolere_un_fichier_illisible(capsys, tmp_path):
+    """Encodage invalide ou fichier non lisible : le rapport ne perd pas ses agrégats."""
+    bad = tmp_path / "bad.analyse.md"
+    bad.write_bytes(b"---\nstatus: \xff\xfe\n---\n")
+    directory = tmp_path / "dossier.analyse.md"
+    directory.mkdir()
+    runs = [_run(vault_path=str(bad)), _run(vault_path=str(directory))]
+
+    runs_report.report(runs)
+    out = capsys.readouterr().out
+
+    assert "introuvable 2" in out
+
+
+def test_chaque_fichier_de_statut_n_est_lu_qu_une_fois(capsys, tmp_path, monkeypatch):
+    calls = []
+    original = runs_report._read_status
+    monkeypatch.setattr(runs_report, "_read_status",
+                        lambda p: calls.append(p) or original(p))
+    runs_report.report([_run(vault_path=_analyse_file(tmp_path, "applied"))])
+
+    assert len(calls) == 1
 
 
 def test_issue_humaine_tolere_un_chemin_introuvable(capsys, tmp_path):

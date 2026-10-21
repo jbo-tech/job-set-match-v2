@@ -13,6 +13,7 @@ DEFAULT_STATS = {
     "company_searches": [],
     "company_forced_final": False,
     "company_empty_results": 0,
+    "company_search_errors": 0,
 }
 
 
@@ -146,7 +147,9 @@ async def test_brave_error_passes_error_back(monkeypatch):
 
     assert report == "Rapport partiel"
     assert stats["company_searches"] == ["Acme"]
-    assert stats["company_empty_results"] == 1
+    # Une panne Brave n'est pas une recherche sans résultat.
+    assert stats["company_empty_results"] == 0
+    assert stats["company_search_errors"] == 1
 
 
 async def test_empty_brave_result_counted(monkeypatch):
