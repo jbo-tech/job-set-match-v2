@@ -112,7 +112,10 @@ class ObsidianWriter:
 
         if company_report:
             self._write_company_md(
-                result.jobSummary.jobCompany, company_report, refresh=refresh
+                result.jobSummary.jobCompany,
+                company_report,
+                offer_date,
+                refresh=refresh,
             )
 
         logger.info("Écriture vault : %s", analyse_path)
@@ -219,24 +222,38 @@ class ObsidianWriter:
         self._write_md(target, frontmatter, body)
 
     def _write_company_md(
-        self, company_name: str, report: str, refresh: bool = False
+        self,
+        company_name: str,
+        report: str,
+        offer_date: date,
+        refresh: bool = False,
     ) -> None:
         """Écrit la fiche entité dans 02_Companies/.
 
         Fiche absente : création. Fiche présente : skip, sauf `refresh` où le
         rapport est écrit en nouvelle version, l'originale restant intacte.
+
+        Le frontmatter est minimal (type, nom, slug, analyzed_at) : le rapport
+        est du texte libre, donc secteur, taille, etc. exigeraient une sortie
+        structurée du modèle (hors périmètre).
         """
         self.companies_dir.mkdir(parents=True, exist_ok=True)
         filename = f"{vault_slug(company_name)}.md"
         target = self.companies_dir / filename
+        frontmatter = {
+            "type": "entreprise",
+            "nom": company_name,
+            "slug": vault_slug(company_name),
+            "analyzed_at": offer_date,
+        }
         if target.exists():
             if not refresh:
                 logger.info("Fiche entité existante, skip : %s", target.name)
                 return
             target = self._next_version(self.companies_dir / vault_slug(company_name))
-            target.write_text(report, encoding="utf-8")
+            self._write_md(target, frontmatter, report)
             return
-        target.write_text(report, encoding="utf-8")
+        self._write_md(target, frontmatter, report)
         logger.info("Fiche entité créée : %s", target.name)
 
     @staticmethod

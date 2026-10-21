@@ -336,6 +336,13 @@ def _write_report(writer, report: str, refresh: bool, n: int = 1) -> None:
     )
 
 
+def _split_md(text: str) -> tuple[dict, str]:
+    """Sépare frontmatter YAML et corps d'un fichier Markdown."""
+    assert text.startswith("---\n")
+    fm_text, body = text[4:].split("\n---\n", 1)
+    return yaml.safe_load(fm_text), body.lstrip("\n")
+
+
 def test_company_md_absent_created_without_refresh(tmp_path: Path):
     layout = _make_layout(tmp_path)
     writer = ObsidianWriter(layout)
@@ -343,7 +350,14 @@ def test_company_md_absent_created_without_refresh(tmp_path: Path):
     _write_report(writer, "RAPPORT", refresh=False)
 
     companies = layout.vault_root / "02_Companies"
-    assert (companies / "Acme Corp.md").read_text() == "RAPPORT"
+    fm, body = _split_md((companies / "Acme Corp.md").read_text())
+    assert fm == {
+        "type": "entreprise",
+        "nom": "Acme Corp",
+        "slug": "Acme Corp",
+        "analyzed_at": date(2026, 4, 22),
+    }
+    assert body == "RAPPORT"
 
 
 def test_company_md_present_without_refresh_is_skipped(tmp_path: Path):
@@ -371,7 +385,14 @@ def test_company_md_present_with_refresh_writes_new_version(tmp_path: Path, capl
         _write_report(writer, "NOUVEAU", refresh=True)
 
     assert (companies / "Acme Corp.md").read_bytes() == original
-    assert (companies / "Acme Corp.v2.md").read_text() == "NOUVEAU"
+    fm, body = _split_md((companies / "Acme Corp.v2.md").read_text())
+    assert fm == {
+        "type": "entreprise",
+        "nom": "Acme Corp",
+        "slug": "Acme Corp",
+        "analyzed_at": date(2026, 4, 22),
+    }
+    assert body == "NOUVEAU"
     assert "Acme Corp.v2.md" in caplog.text
 
 
@@ -384,9 +405,9 @@ def test_company_md_successive_refresh_make_distinct_versions(tmp_path: Path):
     _write_report(writer, "V2", refresh=True, n=2)
     _write_report(writer, "V3", refresh=True, n=3)
 
-    assert (companies / "Acme Corp.md").read_text() == "V1"
-    assert (companies / "Acme Corp.v2.md").read_text() == "V2"
-    assert (companies / "Acme Corp.v3.md").read_text() == "V3"
+    assert _split_md((companies / "Acme Corp.md").read_text())[1] == "V1"
+    assert _split_md((companies / "Acme Corp.v2.md").read_text())[1] == "V2"
+    assert _split_md((companies / "Acme Corp.v3.md").read_text())[1] == "V3"
 
 
 # --- Sécurité ---
