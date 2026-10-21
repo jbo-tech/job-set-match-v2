@@ -6,6 +6,7 @@ import sys
 from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import NoReturn
 
 import uvicorn
 from fastapi import FastAPI
@@ -176,7 +177,9 @@ async def _cli_main(
         content = content[:MAX_CLI_CONTENT]
 
     if not content.strip():
-        print("Erreur : aucun contenu fourni (stdin ou argument fichier)", file=sys.stderr)
+        print(
+            "Erreur : aucun contenu fourni (stdin ou argument fichier)", file=sys.stderr
+        )
         sys.exit(1)
 
     request = AnalyzeRequest(
@@ -189,6 +192,18 @@ async def _cli_main(
         # Fermeture dans la boucle vivante : sinon Playwright est détruit par le
         # ramasse-miettes après la fermeture de la boucle (RuntimeError).
         await pipeline.content_fetcher.close()
+
+
+_USAGE = (
+    "Usage : python -m app.main --serve [--reload]\n"
+    "        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]"
+)
+
+
+def _usage_error(message: str) -> NoReturn:
+    """Affiche l'erreur et l'usage sur stderr, puis quitte avec le code 1."""
+    print(f"Erreur : {message}\n{_USAGE}", file=sys.stderr)
+    sys.exit(1)
 
 
 def _parse_and_dispatch(raw_args: list[str]) -> None:
@@ -211,9 +226,18 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
             reload_flag = True
         elif raw_args[i] == "--refresh":
             refresh_flag = True
-        elif raw_args[i] == "--temperature" and i + 1 < len(raw_args):
-            temperature_flag = float(raw_args[i + 1])
+        elif raw_args[i] == "--temperature":
+            if i + 1 >= len(raw_args):
+                _usage_error("--temperature attend une valeur numérique")
+            try:
+                temperature_flag = float(raw_args[i + 1])
+            except ValueError:
+                _usage_error(
+                    f"--temperature attend une valeur numérique (reçu : {raw_args[i + 1]})"
+                )
             i += 1
+        elif raw_args[i].startswith("-"):
+            _usage_error(f"argument inconnu : {raw_args[i]}")
         else:
             positional.append(raw_args[i])
         i += 1
@@ -229,6 +253,8 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
                 file=sys.stderr,
             )
             sys.exit(1)
+        if refresh_flag or temperature_flag is not None:
+            _usage_error("--serve est incompatible avec --refresh et --temperature")
         server_config = get_app_config().server
         uvicorn.run(
             "app.main:app",
@@ -246,7 +272,9 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
         url_arg = positional[0]
         content_arg = positional[1] if len(positional) > 1 else None
         asyncio.run(
-            _cli_main(url_arg, content_arg, refresh=refresh_flag, temperature=temperature_flag)
+            _cli_main(
+                url_arg, content_arg, refresh=refresh_flag, temperature=temperature_flag
+            )
         )
 
 

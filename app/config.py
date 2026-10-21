@@ -42,7 +42,9 @@ class ProviderConfig(BaseModel):
     @classmethod
     def _non_empty(cls, v: str) -> str:
         if not v.strip():
-            raise ValueError("api_key_env est obligatoire : nommer la variable qui porte la clé")
+            raise ValueError(
+                "api_key_env est obligatoire : nommer la variable qui porte la clé"
+            )
         return v
 
 
@@ -61,6 +63,11 @@ class LLMModelsConfig(BaseModel):
         """Retourne le modèle pour un service, fallback sur default."""
         override = getattr(self, service, "")
         return override or self.default
+
+
+# Clés de température admises : celles lues par le pipeline (`company`
+# réutilise la température d'analyse).
+_TEMPERATURE_KEYS = frozenset({"analysis", "company", "generation", "outreach"})
 
 
 class LLMConfig(BaseModel):
@@ -82,6 +89,17 @@ class LLMConfig(BaseModel):
     max_tokens: int = 16384
     # Outreach = sorties courtes (accroche + email) → budget tokens réduit.
     max_tokens_outreach: int = 4096
+
+    @field_validator("temperatures")
+    @classmethod
+    def _known_temperature_keys(cls, v: dict[str, float]) -> dict[str, float]:
+        unknown = sorted(set(v) - _TEMPERATURE_KEYS)
+        if unknown:
+            raise ValueError(
+                f"clé(s) de température inconnue(s) : {', '.join(unknown)} "
+                f"(clés admises : {', '.join(sorted(_TEMPERATURE_KEYS))})"
+            )
+        return v
 
 
 class ServerConfig(BaseModel):

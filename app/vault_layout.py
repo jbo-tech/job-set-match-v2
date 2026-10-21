@@ -10,7 +10,7 @@ import glob
 import logging
 from pathlib import Path
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,8 @@ _GLOB_CHARS = ("*", "?", "[")
 class PersonalDoc(BaseModel):
     """Un document perso (fichier unique ou pattern glob)."""
 
+    model_config = ConfigDict(extra="forbid")
+
     path: str
     cache: bool = True
 
@@ -29,12 +31,16 @@ class PersonalDoc(BaseModel):
 class VaultPaths(BaseModel):
     """Chemins relatifs des dossiers structurants du vault."""
 
+    model_config = ConfigDict(extra="forbid")
+
     applications: str = "04_Applications"
     companies: str = "02_Companies"
 
 
 class VaultLayout(BaseModel):
     """Représentation typée de la section vault de config.yaml."""
+
+    model_config = ConfigDict(extra="forbid")
 
     vault_root: Path
     paths: VaultPaths = Field(default_factory=VaultPaths)

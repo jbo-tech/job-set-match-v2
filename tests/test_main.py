@@ -188,3 +188,31 @@ def test_cli_main_ferme_le_fetcher(monkeypatch, tmp_path, app_config, run_raises
 
     fake_pipeline.content_fetcher.close.assert_awaited_once()
     assert fake_pipeline.run.await_args.args[0].origin == "cli"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["https://x", "--refres"], "--refres"),
+        (["https://x", "--temperature"], "--temperature"),
+        (["https://x", "--temperature", "abc"], "abc"),
+        (["--serve", "--refresh"], "--serve"),
+        (["--serve", "--temperature", "0.5"], "--serve"),
+    ],
+)
+def test_invalid_cli_arguments_exit_with_usage(monkeypatch, capsys, args, expected):
+    """Drapeau inconnu, --temperature invalide ou --serve mélangé au mode analyse : refus."""
+    cli_main = MagicMock()
+    monkeypatch.setattr(app_main, "_cli_main", cli_main)
+    run_mock = MagicMock()
+    monkeypatch.setattr(app_main.uvicorn, "run", run_mock)
+
+    with pytest.raises(SystemExit) as exc_info:
+        app_main._parse_and_dispatch(args)
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert expected in err
+    assert "Usage" in err
+    cli_main.assert_not_called()
+    run_mock.assert_not_called()
