@@ -3,6 +3,7 @@
 from datetime import date
 from pathlib import Path
 
+import pytest
 import yaml
 
 from app.models import (
@@ -677,3 +678,72 @@ def test_company_meta_applies_to_refresh_version(tmp_path: Path):
     assert fm["secteur"] == "ESN" and fm["maturite_data"] == 3
     assert fm["type"] == "entreprise"
     assert body == _BODY
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("Grand groupe", "grand groupe"), ('"ETI "', "ETI"), ("pme", "PME")],
+)
+def test_company_meta_size_is_normalized_to_canonical_form(
+    tmp_path: Path, caplog, raw: str, expected: str
+):
+    with caplog.at_level("WARNING"):
+        fm, _ = _company_fm(tmp_path, f"---\ntaille: {raw}\n---\n" + _BODY)
+    assert fm["taille"] == expected
+    assert caplog.text == ""
+
+
+def test_company_meta_size_with_comment_stays_out_of_domain(tmp_path: Path, caplog):
+    with caplog.at_level("WARNING"):
+        fm, _ = _company_fm(
+            tmp_path, '---\ntaille: "grand groupe (CAC 40)"\n---\n' + _BODY
+        )
+    assert fm["taille"] is None
+    assert "CAC 40" in caplog.text
+
+
+def _write_with_letter(writer, refresh: bool, letter: str) -> None:
+    writer.write(
+        _make_result(),
+        url="https://x.com/1",
+        cover_letter=letter,
+        offer_date=date(2026, 4, 22),
+        refresh=refresh,
+    )
+
+
+def test_refresh_keeps_hand_edited_letter_and_versions_the_new_draft(tmp_path: Path):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    apps = layout.vault_root / "04_Applications"
+    slug = "Acme Corp - Data Engineer - 2026-04-22"
+
+    _write_with_letter(writer, refresh=False, letter="LETTRE 1")
+    original = apps / f"{slug}.lettre.md"
+    fm, body = _split_md(original.read_text())
+    fm["lettre_status"] = "sent"
+    fm["sent_at"] = date(2026, 4, 23)
+    original.write_text(
+        "---\n" + yaml.safe_dump(fm, sort_keys=False) + "---\n\n" + body
+    )
+
+    _write_with_letter(writer, refresh=True, letter="LETTRE 2")
+
+    kept_fm, kept_body = _split_md(original.read_text())
+    assert kept_fm["lettre_status"] == "sent"
+    assert kept_fm["sent_at"] == date(2026, 4, 23)
+    assert "LETTRE 1" in kept_body
+    new_fm, new_body = _split_md((apps / f"{slug}.lettre.v2.md").read_text())
+    assert new_fm["lettre_status"] == "draft"
+    assert new_fm["sent_at"] is None
+    assert "LETTRE 2" in new_body
+
+
+def test_refresh_without_existing_letter_writes_the_base_file(tmp_path: Path):
+    layout = _make_layout(tmp_path)
+    writer = ObsidianWriter(layout)
+    _write_with_letter(writer, refresh=True, letter="LETTRE")
+    apps = layout.vault_root / "04_Applications"
+    slug = "Acme Corp - Data Engineer - 2026-04-22"
+    assert (apps / f"{slug}.lettre.md").exists()
+    assert not (apps / f"{slug}.lettre.v2.md").exists()

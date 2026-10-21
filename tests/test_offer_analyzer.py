@@ -103,6 +103,14 @@ async def test_analyze_still_reports_a_real_json_error():
         await analyzer.analyze("Offre", "https://example.com/3")
 
 
+async def test_analyze_names_the_truncation_when_no_text_was_emitted():
+    analyzer = _analyzer(_response("", stop_reason="max_tokens", out=8192))
+
+    with pytest.raises(AnalysisError, match="max_tokens") as excinfo:
+        await analyzer.analyze("Offre", "https://example.com/5")
+    assert "vide" not in str(excinfo.value)
+
+
 async def test_analyze_rejects_an_empty_response():
     analyzer = _analyzer(_response(""))
 

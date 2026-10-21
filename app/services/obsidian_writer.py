@@ -111,7 +111,9 @@ class ObsidianWriter:
         )
 
         if cover_letter or outreach:
-            self._write_lettre_md(slug, result, cover_letter, outreach, offer_date)
+            self._write_lettre_md(
+                slug, result, cover_letter, outreach, offer_date, refresh=refresh
+            )
 
         if pdf_bytes:
             (self.apps_dir / f"{slug}.pdf").write_bytes(pdf_bytes)
@@ -204,8 +206,13 @@ class ObsidianWriter:
         cover_letter: str | None,
         outreach: OutreachResult | None,
         offer_date: date,
+        refresh: bool = False,
     ) -> None:
         target = self.apps_dir / f"{slug}.lettre.md"
+        # `lettre_status` et `sent_at` sont tenus à la main : sur un refresh,
+        # la lettre existante reste intacte et le nouveau brouillon est versionné.
+        if refresh and target.exists():
+            target = self._next_version(self.apps_dir / f"{slug}.lettre")
         js = result.jobSummary
         company_link = f"[[{self.companies_dir.name}/{vault_slug(js.jobCompany)}]]"
         frontmatter = {
@@ -295,6 +302,8 @@ class ObsidianWriter:
                     "Clé de métadonnées ignorée (hors liste blanche) : %s", key
                 )
                 continue
+            if key == "taille":
+                value = _canonical_company_size(value)
             if value is not None and not _is_valid_company_meta(key, value):
                 logger.warning(
                     "Métadonnée hors domaine, remplacée par null : %s=%r", key, value
@@ -339,6 +348,20 @@ class ObsidianWriter:
             + body
         )
         path.write_text(content, encoding="utf-8")
+
+
+def _canonical_company_size(value: object) -> object:
+    """Ramène une taille à sa forme canonique (espaces de bord, casse).
+
+    Une valeur hors domaine est rendue telle quelle : la validation la refusera.
+    """
+    if not isinstance(value, str):
+        return value
+    wanted = value.strip().casefold()
+    for size in _COMPANY_SIZES:
+        if size.casefold() == wanted:
+            return size
+    return value
 
 
 def _is_valid_company_meta(key: str, value: object) -> bool:

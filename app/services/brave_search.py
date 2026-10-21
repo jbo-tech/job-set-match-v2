@@ -21,12 +21,25 @@ BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 # réel est juste au-dessus de 1,16 s ; 1,5 s laisse une marge sûre.
 MIN_INTERVAL_S = 1.5
 
-_rate_limit_lock = asyncio.Lock()
+# Créé à la première utilisation, et recréé si l'event loop change : un
+# asyncio.Lock se lie au loop qui l'emploie en premier.
+_rate_limit_lock: asyncio.Lock | None = None
+_rate_limit_loop: asyncio.AbstractEventLoop | None = None
 _last_call_monotonic: float | None = None
 
 
 class BraveSearchError(RuntimeError):
     """Erreur d'appel à l'API Brave Search."""
+
+
+def _get_rate_limit_lock() -> asyncio.Lock:
+    """Retourne le verrou de l'event loop courant, en le créant au besoin."""
+    global _rate_limit_lock, _rate_limit_loop
+    loop = asyncio.get_running_loop()
+    if _rate_limit_lock is None or _rate_limit_loop is not loop:
+        _rate_limit_lock = asyncio.Lock()
+        _rate_limit_loop = loop
+    return _rate_limit_lock
 
 
 async def _wait_for_rate_limit() -> None:
@@ -37,7 +50,7 @@ async def _wait_for_rate_limit() -> None:
     l'appelant effectue l'appel HTTP hors du verrou.
     """
     global _last_call_monotonic
-    async with _rate_limit_lock:
+    async with _get_rate_limit_lock():
         now = time.monotonic()
         if _last_call_monotonic is not None:
             elapsed = now - _last_call_monotonic

@@ -11,16 +11,14 @@ from app.services.brave_search import BraveSearchError, brave_web_search
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter_state():
-    """Réinitialise l'état module (horodatage + verrou) entre chaque test.
+    """Réinitialise l'horodatage module entre chaque test.
 
     Sans ça, l'ordre d'exécution des tests deviendrait significatif : un test
     précédent laisserait un horodatage récent qui ferait attendre le suivant.
     """
     brave_search._last_call_monotonic = None
-    brave_search._rate_limit_lock = asyncio.Lock()
     yield
     brave_search._last_call_monotonic = None
-    brave_search._rate_limit_lock = asyncio.Lock()
 
 
 class _FakeClock:
@@ -261,3 +259,14 @@ async def test_brave_search_does_not_retry_on_500(monkeypatch, sleep_calls):
 
     assert len(calls) == 1
     assert sleep_calls == []
+
+
+def test_rate_limit_lock_survives_a_second_event_loop():
+    """Deux boucles successives dans un même processus ne doivent pas échouer."""
+
+    async def use_lock() -> None:
+        async with brave_search._get_rate_limit_lock():
+            await asyncio.sleep(0)
+
+    asyncio.run(use_lock())
+    asyncio.run(use_lock())

@@ -111,6 +111,21 @@ async def test_generate_passes_docs_and_analysis():
     assert "PROMPT_TEST" in user_content
 
 
+async def test_generate_names_the_truncation_when_no_text_was_emitted():
+    c = _client()
+    c.complete.return_value = LLMResponse(
+        text="",
+        usage=Usage(output_tokens=4096),
+        model="claude-test",
+        stop_reason="max_tokens",
+    )
+
+    gen = OutreachGenerator(c, _doc_loader(), prompt="P", max_tokens=4096)
+    with pytest.raises(OutreachError, match="max_tokens") as excinfo:
+        await gen.generate(_analysis(), "Offre")
+    assert "vide" not in str(excinfo.value)
+
+
 async def test_generate_raises_on_empty_response():
     c = _client()
     c.complete.return_value = LLMResponse(
