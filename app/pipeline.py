@@ -70,6 +70,9 @@ class Pipeline:
         # Attribution : rattache chaque analyse à sa config (version prompt + modèle
         # + température), pour comparer les versions de prompt depuis le vault.
         self.analysis_prompt_version = prompt_fingerprint(analysis_prompt)
+        self.generation_prompt_version = prompt_fingerprint(
+            self.prompt_loader.load("generation")
+        )
         self.analysis_model = analysis_client.model_id
         self.analysis_temperature = analysis_temperature
         self.content_fetcher = ContentFetcher()
@@ -97,17 +100,36 @@ class Pipeline:
         )
         self.obsidian_writer = ObsidianWriter(self.vault_layout)
 
+    def _refresh_prompts(self) -> None:
+        """Relit les quatre prompts et recalcule les empreintes.
+
+        Appelé au début de chaque run : une édition de prompt dans le vault
+        prend effet sans redémarrage, et l'empreinte enregistrée correspond au
+        texte réellement utilisé. Lève `PromptError` si un prompt déclaré est
+        inutilisable.
+        """
+        analysis = self.prompt_loader.load("analysis")
+        generation = self.prompt_loader.load("generation")
+        self.offer_analyzer.prompt = analysis
+        self.company_analyzer.prompt = self.prompt_loader.load("company")
+        self.cover_letter_generator.prompt = generation
+        self.outreach_generator.prompt = self.prompt_loader.load("outreach")
+        self.analysis_prompt_version = prompt_fingerprint(analysis)
+        self.generation_prompt_version = prompt_fingerprint(generation)
+
     async def run(self, request: AnalyzeRequest) -> AnalyzeResponse:
         """Exécute le pipeline complet sur une requête d'analyse."""
         url_str = str(request.url)
         recorder = RunRecorder(url_str)
         try:
+            self._refresh_prompts()
             cost_before = get_stats().cost_usd
             refresh = request.refresh
             logger.info("Analyse démarrée : %s (refresh=%s)", url_str, refresh)
             recorder.set(
                 refresh=refresh,
                 prompt_version=self.analysis_prompt_version,
+                generation_prompt_version=self.generation_prompt_version,
                 model=self.analysis_model,
                 temperature=self.analysis_temperature,
                 content_chars_in=len(request.content),

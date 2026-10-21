@@ -1,10 +1,11 @@
 """Tests pour PromptLoader (vault → fallback Python)."""
 
+import os
 from pathlib import Path
 
 import pytest
 
-from app.services.prompt_loader import PromptLoader, _clean_prompt
+from app.services.prompt_loader import PromptError, PromptLoader, _clean_prompt
 from app.vault_layout import VaultLayout, VaultPaths
 
 
@@ -57,20 +58,6 @@ class TestPromptLoader:
 
         assert result == "Contenu du prompt vault"
 
-    def test_caches_result(self, tmp_path):
-        layout = _make_layout(tmp_path, {"generation": "prompts/gen.md"})
-        prompt_dir = layout.vault_root / "prompts"
-        prompt_dir.mkdir()
-        (prompt_dir / "gen.md").write_text("---\nk: v\n---\n\n# T\n\nOriginal")
-
-        loader = PromptLoader(layout)
-        first = loader.load("generation")
-
-        (prompt_dir / "gen.md").write_text("---\nk: v\n---\n\n# T\n\nModifié")
-        second = loader.load("generation")
-
-        assert first == second == "Original"
-
     def test_invalidate_clears_cache(self, tmp_path):
         layout = _make_layout(tmp_path, {"generation": "prompts/gen.md"})
         prompt_dir = layout.vault_root / "prompts"
@@ -85,14 +72,6 @@ class TestPromptLoader:
         result = loader.load("generation")
 
         assert result == "Modifié"
-
-    def test_falls_back_to_python_when_file_missing(self, tmp_path):
-        layout = _make_layout(tmp_path, {"generation": "missing/gen.md"})
-        loader = PromptLoader(layout)
-        result = loader.load("generation")
-
-        assert len(result) > 0
-        assert "cover letter" in result.lower() or "lettre" in result.lower()
 
     def test_falls_back_when_key_not_in_prompts(self, tmp_path):
         layout = _make_layout(tmp_path)
@@ -118,10 +97,71 @@ class TestPromptLoader:
         loader = PromptLoader(layout)
         assert loader.load("analysis") == "Contenu prompt"
 
-    def test_empty_file_falls_back(self, tmp_path):
+    def test_edit_is_seen_without_invalidate(self, tmp_path):
+        layout = _make_layout(tmp_path, {"generation": "gen.md"})
+        path = layout.vault_root / "gen.md"
+        path.write_text("Original")
+        loader = PromptLoader(layout)
+        assert loader.load("generation") == "Original"
+
+        # Taille et mtime varient tous deux : le test ne dépend pas de la
+        # résolution de l'horloge du système de fichiers.
+        before = path.stat()
+        path.write_text("Modifié, plus long")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000_000))
+
+        assert loader.load("generation") == "Modifié, plus long"
+
+    def test_unchanged_file_is_not_reread(self, tmp_path, monkeypatch):
+        layout = _make_layout(tmp_path, {"generation": "gen.md"})
+        (layout.vault_root / "gen.md").write_text("Original")
+        loader = PromptLoader(layout)
+        reads = []
+        original = Path.read_text
+
+        def counting_read(self, *args, **kwargs):
+            reads.append(self)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", counting_read)
+
+        loader.load("generation")
+        loader.load("generation")
+
+        assert len(reads) == 1
+
+    def test_declared_key_with_missing_file_raises(self, tmp_path):
+        layout = _make_layout(tmp_path, {"generation": "missing/gen.md"})
+        loader = PromptLoader(layout)
+
+        with pytest.raises(PromptError, match="generation.*missing/gen.md"):
+            loader.load("generation")
+
+    def test_declared_key_with_empty_file_raises(self, tmp_path):
         layout = _make_layout(tmp_path, {"generation": "empty.md"})
         (layout.vault_root / "empty.md").write_text("---\nk: v\n---\n\n# Titre\n\n")
-
         loader = PromptLoader(layout)
-        result = loader.load("generation")
-        assert len(result) > 0
+
+        with pytest.raises(PromptError, match="vide"):
+            loader.load("generation")
+
+    def test_file_deleted_after_load_raises(self, tmp_path):
+        layout = _make_layout(tmp_path, {"generation": "gen.md"})
+        path = layout.vault_root / "gen.md"
+        path.write_text("Original")
+        loader = PromptLoader(layout)
+        loader.load("generation")
+        path.unlink()
+
+        with pytest.raises(PromptError):
+            loader.load("generation")
+
+    def test_undeclared_key_uses_python_constant(self, tmp_path, caplog):
+        from app.prompts import ANALYSIS_PROMPT
+
+        loader = PromptLoader(_make_layout(tmp_path))
+        with caplog.at_level("INFO"):
+            result = loader.load("analysis")
+
+        assert result == ANALYSIS_PROMPT
+        assert "source = code" in caplog.text

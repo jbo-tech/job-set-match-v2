@@ -152,3 +152,23 @@ def test_issue_humaine_tolere_un_chemin_introuvable(capsys, tmp_path):
 
     assert "introuvable 2" in out
     assert "pending 1" in out
+
+
+def test_empreintes_du_prompt_de_generation_sont_listees(capsys):
+    runs = [
+        _run(prompt_version="aaa", generation_prompt_version="g1"),
+        _run(prompt_version="aaa", generation_prompt_version="g1"),
+        _run(prompt_version="aaa", generation_prompt_version="g2"),
+    ]
+
+    runs_report.report(runs)
+    out = capsys.readouterr().out
+
+    assert "g1 (2 runs)" in out
+    assert "g2 (1 runs)" in out
+
+
+def test_sans_empreinte_de_generation_la_ligne_est_absente(capsys):
+    runs_report.report([_run(prompt_version="aaa")])
+
+    assert "generation_prompt_version" not in capsys.readouterr().out

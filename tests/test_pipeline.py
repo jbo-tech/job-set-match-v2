@@ -411,3 +411,21 @@ async def test_content_source_nomme_la_provenance(
 
     (record,) = _run_records(tmp_path)
     assert record["content_source"] == expected
+
+
+async def test_prompt_modifie_entre_deux_runs_atteint_le_service(pipeline, tmp_path):
+    prompts = {k: f"V1_{k}" for k in ("analysis", "company", "generation", "outreach")}
+    pipeline.prompt_loader.load = lambda key: prompts[key]
+
+    await pipeline.run(_make_request(refresh=True))
+    assert pipeline.offer_analyzer.prompt == "V1_analysis"
+
+    prompts["analysis"] = "V2_analysis"
+    prompts["generation"] = "V2_generation"
+    await pipeline.run(_make_request(refresh=True))
+
+    assert pipeline.offer_analyzer.prompt == "V2_analysis"
+    assert pipeline.cover_letter_generator.prompt == "V2_generation"
+    first, second = _run_records(tmp_path)
+    assert first["prompt_version"] != second["prompt_version"]
+    assert first["generation_prompt_version"] != second["generation_prompt_version"]

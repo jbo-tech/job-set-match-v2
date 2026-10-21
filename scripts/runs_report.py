@@ -42,6 +42,18 @@ def _quantiles(values: list[float]) -> str:
     )
 
 
+def _print_generation_versions(runs: list[dict]) -> None:
+    """Empreintes distinctes du prompt de génération, avec leur nombre de runs.
+
+    Sans cette ligne, deux lettres produites par deux prompts différents
+    seraient indiscernables dans un bloc groupé par `prompt_version`.
+    """
+    counts = Counter(r["generation_prompt_version"] for r in runs if r.get("generation_prompt_version"))
+    if counts:
+        listing = ", ".join(f"{v} ({n} runs)" for v, n in sorted(counts.items()))
+        print(f"  generation_prompt_version  {listing}")
+
+
 def _print_quality(ok: list[dict]) -> None:
     """Coût, dispersion des scores et contrat verbatim d'un ensemble de runs.
 
@@ -186,8 +198,10 @@ def report(runs: list[dict]) -> None:
         for version in versions:
             subset = [r for r in ok if r.get("prompt_version") == version]
             print(f"\n═══ prompt_version {version} — {len(subset)} runs")
+            _print_generation_versions(subset)
             _print_quality(subset)
     else:
+        _print_generation_versions(ok)
         _print_quality(ok)
 
     print("\n--- Étapes best-effort")

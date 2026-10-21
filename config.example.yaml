@@ -30,6 +30,13 @@ vault:
       path: 01_Profilage/Questions cles.md
       cache: false
 
+  # Prompts : une clé par prompt (analysis, company, generation, outreach), chemin
+  # relatif au vault, par exemple :
+  #   prompts:
+  #     analysis: _prompts/analysis.md
+  #     generation: _prompts/generation.md
+  # Une clé déclarée dont le fichier est absent ou vide fait échouer le run.
+  # Tant que rien n'est déclaré, les constantes de app/prompts/ servent de graine.
   prompts: {}
 
 llm:
