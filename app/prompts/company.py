@@ -25,13 +25,13 @@ The report MUST START with a YAML frontmatter block, delimited by `---` lines, w
 
 - `secteur`: short string, the company's real sector (e.g. "ESN", "Retail alimentaire", "Administration publique").
 - `taille`: one value among `TPE`, `PME`, `ETI`, `grand groupe`.
-- `maturite_data`: integer from 1 to 5, data maturity of the company:
+- `maturite_data`: integer from 1 to 5, data maturity of the company. It is the RESTATEMENT of the "Tech Maturity Score" given in section II of the report, not a second assessment:
   - 1 = no identifiable data function
   - 2 = isolated data activity (a few people or ad hoc reporting), no dedicated team
   - 3 = dedicated data team and an established stack, limited scope
   - 4 = data embedded in several business lines, explicit roles and tools
   - 5 = structured data organization, explicit positions (CDO/Head of Data, data teams) and tools
-- `score_culture`: number from 0 to 10, one decimal, fit between the company's observed culture (job offers, employee testimonials, values, openness to atypical profiles) and the candidate's profile as described in the personal documents provided. The score rests on those two sources only.
+- `score_culture`: number from 1 to 5, one decimal allowed. It is the RESTATEMENT of the "Culture score" given in section III of the report, not a second assessment. It measures the fit between the company's observed culture (job offers, employee testimonials, values, openness to atypical profiles) and the candidate's profile as described in the personal documents provided. The score rests on those two sources only.
 
 Honesty rule: if a piece of information is not found, write `null`. Never guess.
 
@@ -41,7 +41,7 @@ Example:
 secteur: "ESN"
 taille: "ETI"
 maturite_data: 3
-score_culture: 6.5
+score_culture: 3.5
 ---
 
 ## Analysis Template

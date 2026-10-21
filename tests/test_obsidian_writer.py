@@ -574,7 +574,7 @@ def test_lettre_outreach_only(tmp_path: Path):
 # --- Company : métadonnées du frontmatter ---
 
 _GOOD_BLOCK = (
-    '---\nsecteur: "ESN"\ntaille: "ETI"\nmaturite_data: 3\nscore_culture: 6.5\n---\n\n'
+    '---\nsecteur: "ESN"\ntaille: "ETI"\nmaturite_data: 3\nscore_culture: 3.5\n---\n\n'
 )
 _BODY = "### I. Identity Card\nContenu du rapport\n"
 
@@ -592,7 +592,7 @@ def test_company_meta_well_formed(tmp_path: Path):
         "secteur": "ESN",
         "taille": "ETI",
         "maturite_data": 3,
-        "score_culture": 6.5,
+        "score_culture": 3.5,
         "type": "entreprise",
         "nom": "Acme Corp",
         "slug": "Acme Corp",

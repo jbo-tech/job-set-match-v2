@@ -352,7 +352,7 @@ def _is_valid_company_meta(key: str, value: object) -> bool:
     if key == "maturite_data":
         return isinstance(value, int) and 1 <= value <= 5
     if key == "score_culture":
-        return isinstance(value, (int, float)) and 0 <= value <= 10
+        return isinstance(value, (int, float)) and 1 <= value <= 5
     return False
 
 
