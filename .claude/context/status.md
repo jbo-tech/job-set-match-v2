@@ -15,7 +15,7 @@ Instrumentation posee et docs d'orientation regenerees. **Prochaine etape = le l
   - **`docs/reference.md`** regenere : section « Couche mesure » (RunRecorder + check_items), point d'entree `runs_report.py`, tableau des 3 signaux (scores auto-attribues / verbatim verifiable / `status` humain).
   - **D8 resolu** : les 5 choix du lot plugin sont desormais traces dans `decisions.md`.
   - **D9 (nouveau, structurant)** : la porte de generation est inerte par defaut. `score_threshold: 0.0` -> `_should_generate_letter` renvoie le `decision` que le LLM s'attribue via un seuil de 7.1 **code en dur dans le prompt** (`analysis.py:70`). Deux seuils a deux endroits qui ne se parlent pas ; lettre et outreach sont payes sur la seule auto-evaluation du modele.
-  - **Code mort confirme** : `app/prompts/context.py` (77 lignes, `CONTEXT_PROMPT`) n'est reference nulle part — absent de `app/prompts/__init__.py`, pas dans les fallbacks de `PromptLoader`. Signale, non supprime.
+  - **Code mort confirme** : `app/prompts/context.py` (77 lignes, `CONTEXT_PROMPT`) n'est reference nulle part — absent de `app/prompts/__init__.py`, pas dans les fallbacks de `PromptLoader`. Supprime le 2026-10-21 (`04bd7aa`), avec `load_vault_layout()` et `get_vault_layout()`, mortes elles aussi.
   - Autres dettes listees : 7 constats `ruff` anterieurs au lot, `runs.jsonl` non borne (contrairement a `jobsetmatch.log` qui a un `RotatingFileHandler`).
 - A noter : les docs sont stampees `94b2644` alors que l'arbre porte le lot d'instrumentation **non commite** — le prochain `/retro` les signalera donc periMees tant que le commit n'est pas fait. Normal, pas un bug.
 - Next: commit du lot, puis **executer `docs/baseline.md`**.

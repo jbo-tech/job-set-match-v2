@@ -27,7 +27,6 @@ runs.jsonl.*
 
 # Captures locales
 *.pdf
-!_prompts_archive/*.pdf
 
 # OS
 .DS_Store

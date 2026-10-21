@@ -59,7 +59,7 @@ Pour comprendre le système, lire dans cet ordre :
 | `app/vault_layout.py` | Parse la section `vault` de `config.yaml` (chemins, docs perso cacheables, override prompts). |
 | `app/llm/` | Abstraction provider-agnostique : `protocol.py` (interface), `factory.py` (prefix→provider), clients Anthropic & OpenAI-compat. |
 | `app/middleware/auth.py` | Vérifie `X-Auth-Token` (hmac.compare_digest) sauf chemins publics. |
-| `app/prompts/` | Prompts LLM (analysis, company, generation, outreach). `context.py` est présent mais **mort** (référencé nulle part, cf. reference.md). |
+| `app/prompts/` | **Graine** des prompts LLM (analysis, company, generation, outreach). La source de vérité au runtime est le fichier du vault déclaré dans `vault.prompts` ; les constantes ne servent que pour une clé non déclarée. |
 | `app/services/offer_analyzer.py` | Scoring de l'offre via LLM → `AnalysisResult` (JSON structuré). |
 | `app/services/company_analyzer.py` | Recherche entreprise via boucle tool-use + Brave Search → rapport Markdown. |
 | `app/services/cover_letter.py` | Génère la lettre de motivation (best-effort). |

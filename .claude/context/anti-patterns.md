@@ -50,6 +50,7 @@ Erreurs rencontrées et comment les éviter. Ajoutés via `/retro`.
 **Problème** : en refactorant `app/config.py` pour importer `VaultLayout` (depuis `app/vault_layout.py`) tout en faisant pointer `get_vault_layout()` vers `get_app_config()`, un import circulaire est apparu.
 **Cause** : `app.config` importe `VaultLayout` depuis `app.vault_layout` au top-level. `app.vault_layout` avait besoin d'appeler `get_app_config()` depuis `app.config`.
 **Solution** : utiliser un import local (`from app.config import get_app_config`) à l'intérieur des fonctions `get_vault_layout()` et `load_vault_layout()`, pas au top-level du module. C'est acceptable ici car ces fonctions sont des points d'entrée "lazy" (appelés après que tous les modules sont chargés).
+**Suite** : les deux fonctions ont été supprimées le 2026-10-21, faute d'appelant (`04bd7aa`). La leçon vaut pour tout futur accesseur "lazy" de ce module.
 **Date** : 2026-05-26
 
 ### Accès outils bloqué sur fichiers sensibles (.env*)
