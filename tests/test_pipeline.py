@@ -387,3 +387,27 @@ async def test_cause_d_echec_est_tronquee_a_300_caracteres(pipeline, tmp_path):
     (record,) = _run_records(tmp_path)
     assert len(record["letter_error"]) == 300
     assert record["letter_error"].startswith("RuntimeError: xxx")
+
+
+@pytest.mark.parametrize(
+    ("origin", "content", "fetched", "expected"),
+    [
+        (None, "x" * 300, None, "plugin"),
+        ("cli", "x" * 300, None, "cli"),
+        (None, "court", "y" * 500, "fetch"),
+    ],
+    ids=["plugin", "cli", "fetch"],
+)
+async def test_content_source_nomme_la_provenance(
+    pipeline, tmp_path, origin, content, fetched, expected
+):
+    extra = {"origin": origin} if origin else {}
+    request = AnalyzeRequest(
+        url="https://example.com/job/1", title="T", content=content, **extra
+    )
+    pipeline.content_fetcher.fetch_clean_text = AsyncMock(return_value=fetched)
+
+    await pipeline.run(request)
+
+    (record,) = _run_records(tmp_path)
+    assert record["content_source"] == expected

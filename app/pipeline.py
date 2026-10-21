@@ -119,7 +119,7 @@ class Pipeline:
             # d'origine quand le fetch n'a pas servi.
             recorder.set(
                 content_chars_used=len(content),
-                content_source="fetch" if content is not request.content else "plugin",
+                content_source="fetch" if content is not request.content else request.origin,
             )
 
             if not refresh and self.obsidian_writer.url_already_analyzed(url_str):

@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -125,3 +125,30 @@ class TestSecretsNeverLeak:
             Settings()
 
         assert "sk-ne-doit-jamais-apparaitre" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("run_raises", [False, True], ids=["succes", "echec"])
+def test_cli_main_ferme_le_fetcher(monkeypatch, tmp_path, app_config, run_raises):
+    """Le chemin CLI attend content_fetcher.close(), même si pipeline.run lève."""
+    offer = tmp_path / "offre.txt"
+    offer.write_text("contenu de l'offre", encoding="utf-8")
+    fake_pipeline = MagicMock()
+    if run_raises:
+        fake_pipeline.run = AsyncMock(side_effect=RuntimeError("boom"))
+    else:
+        fake_pipeline.run = AsyncMock(
+            return_value=MagicMock(model_dump_json=lambda indent: "{}")
+        )
+    fake_pipeline.content_fetcher.close = AsyncMock()
+    monkeypatch.setattr(app_main, "get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(app_main, "Pipeline", lambda *a, **k: fake_pipeline)
+
+    if run_raises:
+        with pytest.raises(RuntimeError, match="boom"):
+            asyncio.run(app_main._cli_main("https://example.com/job", str(offer)))
+    else:
+        asyncio.run(app_main._cli_main("https://example.com/job", str(offer)))
+
+    fake_pipeline.content_fetcher.close.assert_awaited_once()
+    assert fake_pipeline.run.await_args.args[0].origin == "cli"

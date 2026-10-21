@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, HttpUrl
 
 
@@ -27,6 +29,10 @@ class AnalyzeRequest(BaseModel):
     refresh: bool = Field(
         default=False,
         description="True pour forcer la ré-analyse (bypass caches URL et entité)",
+    )
+    origin: Literal["plugin", "cli"] = Field(
+        default="plugin",
+        description="Origine du contenu fourni (journal de run) : extension ou mode CLI",
     )
 
 

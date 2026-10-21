@@ -173,9 +173,16 @@ async def _cli_main(
         print("Erreur : aucun contenu fourni (stdin ou argument fichier)", file=sys.stderr)
         sys.exit(1)
 
-    request = AnalyzeRequest(url=url, title="CLI test", content=content, refresh=refresh)
-    response = await pipeline.run(request)
-    print(response.model_dump_json(indent=2))
+    request = AnalyzeRequest(
+        url=url, title="CLI test", content=content, refresh=refresh, origin="cli"
+    )
+    try:
+        response = await pipeline.run(request)
+        print(response.model_dump_json(indent=2))
+    finally:
+        # Fermeture dans la boucle vivante : sinon Playwright est détruit par le
+        # ramasse-miettes après la fermeture de la boucle (RuntimeError).
+        await pipeline.content_fetcher.close()
 
 
 def _parse_and_dispatch(raw_args: list[str]) -> None:
