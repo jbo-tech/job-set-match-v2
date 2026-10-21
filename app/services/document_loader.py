@@ -18,6 +18,7 @@ API :
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from app.vault_layout import VaultLayout
 
@@ -48,11 +49,33 @@ def _wrap_documents_xml(docs: dict[str, str]) -> str:
 
 
 class DocumentLoader:
-    """Charge les documents perso depuis vault_layout. Cache en mémoire."""
+    """Charge les documents perso depuis vault_layout. Cache invalidé si un fichier change."""
 
     def __init__(self, vault_layout: VaultLayout) -> None:
         self.vault_layout = vault_layout
         self._dict_cache: dict[str, str] | None = None
+        self._signature: tuple | None = None
+
+    def _resolve_all(self) -> dict[str, list[Path]]:
+        """Résout les chemins de chaque clé déclarée (glob réévalué à chaque appel)."""
+        return {
+            key: self.vault_layout.resolve_doc(key)
+            for key in self.vault_layout.personal_docs
+        }
+
+    @staticmethod
+    def _compute_signature(resolved: dict[str, list[Path]]) -> tuple:
+        """Signature (chemin, mtime_ns, taille) des fichiers ; `None` si absent."""
+        entries = []
+        for key, paths in resolved.items():
+            for path in paths:
+                try:
+                    st = path.stat()
+                except OSError:
+                    entries.append((key, str(path), None, None))
+                else:
+                    entries.append((key, str(path), st.st_mtime_ns, st.st_size))
+        return tuple(entries)
 
     def load(self) -> dict[str, str]:
         """Retourne `{key: contenu}` pour chaque doc perso déclaré.
@@ -60,13 +83,20 @@ class DocumentLoader:
         Pour les entrées glob, les fichiers matchés sont triés alphabétiquement
         et concaténés (séparateur `\\n\\n`). Les fichiers absents génèrent un
         warning sans interrompre le chargement.
+
+        Le cache est validé à chaque appel : les chemins sont résolus de
+        nouveau (un fichier ajouté sous un glob est vu) et comparés par
+        signature (chemin, mtime, taille). Tant que rien ne change, les
+        fichiers ne sont pas relus. Coût assumé : un `stat()` par fichier
+        déclaré et par appel (de l'ordre de six).
         """
-        if self._dict_cache is not None:
+        resolved = self._resolve_all()
+        signature = self._compute_signature(resolved)
+        if self._dict_cache is not None and signature == self._signature:
             return self._dict_cache
 
         result: dict[str, str] = {}
-        for key in self.vault_layout.personal_docs:
-            paths = self.vault_layout.resolve_doc(key)
+        for key, paths in resolved.items():
             contents = []
             for path in paths:
                 if not path.exists():
@@ -81,6 +111,7 @@ class DocumentLoader:
             sum(1 for v in result.values() if v),
         )
         self._dict_cache = result
+        self._signature = signature
         return result
 
     def build_system_blocks(self, system_instruction: str) -> list[dict]:
@@ -161,3 +192,4 @@ class DocumentLoader:
     def invalidate(self) -> None:
         """Force le rechargement au prochain `load()`."""
         self._dict_cache = None
+        self._signature = None

@@ -6,6 +6,9 @@ documents donne à chaque service sa propre entrée de cache — mesuré à 0,30
 un run de 0,39 $. Ces tests verrouillent la propriété qui évite ça.
 """
 
+import os
+from pathlib import Path
+
 from app.services.document_loader import DocumentLoader
 from app.vault_layout import PersonalDoc, VaultLayout, VaultPaths
 
@@ -74,3 +77,81 @@ def test_without_documents_only_the_instruction_remains(tmp_path):
         {"type": "text", "text": "INSTRUCTION"}
     ]
     assert loader.build_system_text("INSTRUCTION") == "INSTRUCTION"
+
+
+# --- Rechargement quand les sources changent -------------------------------
+
+
+def _bump_mtime(path, delta_ns=1_000_000_000):
+    """Décale le mtime pour ne pas dépendre de la résolution du système de fichiers."""
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + delta_ns))
+
+
+def test_modified_file_is_reloaded_without_invalidate(tmp_path):
+    loader = _loader(tmp_path)
+    cv = loader.vault_layout.vault_root / "01_Profilage" / "CV.md"
+    assert loader.load()["cv"] == "contenu du CV"
+
+    cv.write_text("CV corrigé, version plus longue", encoding="utf-8")
+    _bump_mtime(cv)
+
+    assert loader.load()["cv"] == "CV corrigé, version plus longue"
+
+
+def test_file_added_under_glob_is_picked_up(tmp_path):
+    vault = tmp_path / "vault"
+    (vault / "exp").mkdir(parents=True)
+    (vault / "exp" / "a.md").write_text("poste A", encoding="utf-8")
+    layout = VaultLayout(
+        vault_root=vault,
+        personal_docs={"exp": PersonalDoc(path="exp/*.md")},
+    )
+    loader = DocumentLoader(layout)
+    assert loader.load()["exp"] == "poste A"
+
+    (vault / "exp" / "b.md").write_text("poste B", encoding="utf-8")
+
+    assert loader.load()["exp"] == "poste A\n\nposte B"
+
+
+def test_unchanged_files_are_not_reread(tmp_path, monkeypatch):
+    loader = _loader(tmp_path)
+    reads = []
+    original = Path.read_text
+
+    def counting_read_text(self, *args, **kwargs):
+        reads.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
+    loader.load()
+    first = len(reads)
+    loader.load()
+
+    assert first == 2
+    assert len(reads) == first
+
+
+def test_invalidate_still_forces_reload(tmp_path, monkeypatch):
+    loader = _loader(tmp_path)
+    loader.load()
+    reads = []
+    original = Path.read_text
+    monkeypatch.setattr(
+        Path, "read_text", lambda self, *a, **k: (reads.append(self), original(self, *a, **k))[1]
+    )
+
+    loader.invalidate()
+    loader.load()
+
+    assert len(reads) == 2
+
+
+def test_log_not_repeated_when_nothing_changed(tmp_path, caplog):
+    loader = _loader(tmp_path)
+    with caplog.at_level("INFO", logger="app.services.document_loader"):
+        loader.load()
+        loader.load()
+    assert sum("Documents perso chargés" in r.message for r in caplog.records) == 1
