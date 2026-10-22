@@ -12,20 +12,38 @@ par le code aujourd'hui. Liste = ta to-do d'arbitrage.
 
 | # | Type | Quoi | Où regarder | Question |
 |---|---|---|---|---|
-| D6 | Choix non tracé (mineur) | `CompanyAnalyzer` utilise `temperatures.get("analysis", 0.2)` — pas de clé `company` ; réutilise la temp d'analyse sans décision dédiée. | [`app/pipeline.py:77`](../app/pipeline.py), `config.yaml` (`temperatures`) | Ajouter une clé `company`, ou documenter le partage ? |
-| D7 | Dette cosmétique | Import mal rangé : `from app.models import OutreachResult` (ligne 24) isolé au milieu des imports `services`, au lieu d'être dans le groupe `app.models` ligne 19. Pas de doublon. | `app/pipeline.py:19,24` | Regrouper (sans impact fonctionnel). |
-| **D9** | **Choix non tracé (structurant)** | La **porte de génération est inerte par défaut** : `score_threshold: 0.0` → `_should_generate_letter` ne regarde que `decision`, un booléen que le LLM s'attribue lui-même à partir d'un seuil de 7.1 **codé en dur dans le prompt**. Le seuil de config et le seuil du prompt vivent à deux endroits sans se parler. | [`app/prompts/analysis.py:70`](../app/prompts/analysis.py), `config.yaml` (`server.score_threshold`), `app/pipeline.py:347` | Le lot de référence tranchera : si `chanceRating` se tasse entre 7 et 8, la porte ne filtre rien. Remonter le seuil dans la config et le retirer du prompt ? |
-| Dette | **Chaîne réelle vérifiable seulement à la main** | Plugin, LLM, Brave, Playwright et vault ne sont couverts que par des mocks ; aucun run réel validé à ce jour (0/8 chemins prouvés). Étapes : [test-protocol.md](./test-protocol.md). | [`docs/test-protocol.md`](./test-protocol.md) | Dérouler le protocole. |
-| Dette | Journal non borné | `runs.jsonl` grossit indéfiniment (une ligne par analyse). `jobsetmatch.log` a un `RotatingFileHandler` (5 Mo × 3), pas le journal de run. | `app/utils/run_log.py` | Sans objet à court terme (quelques lignes/semaine) ; à revoir si le volume monte. |
+| D6 | Choix non tracé (mineur) | `CompanyAnalyzer` utilise `temperatures.get("analysis", 0.2)`. La clé `company` est désormais **admise** par le validateur de config, mais aucun code ne la lit : la déclarer serait sans effet, en silence. | [`app/pipeline.py:77`](../app/pipeline.py), `app/config.py` (`_TEMPERATURE_KEYS`) | Lire la clé `company`, ou la retirer des clés admises ? |
+| D7 | Dette cosmétique | Import mal rangé : `from app.models import OutreachResult` (ligne 24) isolé au milieu des imports `services`, au lieu du groupe `app.models` ligne 19. `ruff` ne le signale pas (pas de règle isort activée). | `app/pipeline.py:19,24` | Regrouper, ou activer la règle isort qui l'aurait vu ? |
+| Dette | **Style de la lettre écrit en dur, et périmé** | `app/prompts/generation.py` (devenu `05_Resources/Prompts/generation.md`) porte sa propre table de réalisations et sa section « Ton et style », qui ne référencent pas le document `personnalite` pourtant chargé. Une consigne y assume des limites de débutant (« je sais que je commence à construire mon expérience ») sur un parcours de vingt ans. Le modèle reçoit deux sources concurrentes, la plus directive étant la périmée. | `05_Resources/Prompts/generation.md` | Reprise du prompt, à faire **avant** d'accorder du crédit aux lettres du lot. |
+| Dette | **Les prompts du vault sont à la merci du formateur** | Le plugin Obsidian Linter (`lintOnFileChange: true`) a réécrit les quatre prompts quelques minutes après leur export : listes ordonnées renumérotées (`2.`/`3.` → `1.`), indentations converties. Mitigé par `foldersToIgnore` + les empreintes du journal, **pas supprimé** : toute autre réécriture du vault reste possible. | `.obsidian/plugins/obsidian-linter/data.json`, `prompt_version` dans `runs.jsonl` | Vérifier l'empreinte après chaque déplacement de fichier dans le vault. |
+| Dette | **Contrat de sortie entreprise jamais exercé** | Le prompt `company` exige un bloc frontmatter à quatre clés, et `_split_company_report` sait le lire, le valider et le refuser. Aucun run réel ne l'a encore produit : on ne sait pas si le modèle tient le contrat. | `app/services/obsidian_writer.py`, [test-protocol.md](./test-protocol.md) | À observer au premier run du lot. |
+| Dette | 16 fiches entité sans les champs du modèle | La reprise du 2026-10-21 a donné un frontmatter aux fiches existantes, mais `secteur`, `taille`, `maturite_data` et `score_culture` ne viennent que d'une analyse. Les colonnes du tableau de bord restent vides pour les entreprises déjà analysées. | `02_Companies/*.md` | Les laisser, ou payer un `--refresh` par entreprise ? |
+| Dette | Les versions `.vN.md` ne sont jamais relues | `refresh` écrit `.analyse.vN.md`, `.lettre.vN.md` et `{Entreprise}.vN.md`, mais le pipeline ne lit que le fichier de base, et le lien Obsidian de `.offre.md` pointe sur la fiche entité d'origine. L'historique s'accumule sans être exploité. | `app/services/obsidian_writer.py` | Convention de lecture des versions, ou purge ? |
+| Dette | La lettre est écrasée hors `refresh` | `_write_lettre_md` ne versionne que sur `refresh`. Deux URL distinctes qui produisent le même slug (même entreprise, même intitulé, même jour) écraseraient la lettre. En pratique la dédup par URL l'intercepte avant. | `app/services/obsidian_writer.py` | Versionner inconditionnellement si le fichier existe ? |
+| Dette | Boucle entreprise saturée à chaque run | Les cinq itérations sont consommées et la synthèse finale est forcée sur **tous** les runs observés ; la boucle a coûté 0,066 $ sur un run de 0,087 $. `company.final` pressait contre l'ancien plafond de 8192 jetons. | `app/services/company_analyzer.py` (`MAX_TOOL_ITERATIONS`) | Tailler le prompt, baisser la limite, ou assumer le coût ? Décision à prendre **sur les chiffres du lot**. |
+| Dette | `ruff format` jamais passé | Le dépôt n'est pas formaté : `ruff format` réécrirait 23 fichiers. `ruff check` est propre, c'est le formatage qui n'a jamais été appliqué. | tout `app/` et `tests/` | Passer le formateur en un commit dédié, **hors** période de mesure (le diff noierait tout le reste). |
+| Dette | Journal non borné | `runs.jsonl` grossit indéfiniment (une ligne par analyse). `jobsetmatch.log` a un `RotatingFileHandler` (5 Mo × 3), pas le journal de run. | `app/utils/run_log.py` | Sans objet à court terme ; à revoir si le volume monte. |
+| Dette | Chemins réels encore non exercés | Deux restent « câblés, jamais exercés » : le fallback fetch serveur (`needs_fetch`) et la signature du plugin. Le couple lettre→outreach n'a jamais été observé en lecture de cache sur une route openrouter. Étapes : [test-protocol.md](./test-protocol.md). | [`docs/test-protocol.md`](./test-protocol.md) | Dérouler l'étape 3. |
 
-**Corrigé depuis la passe précédente** : D7 décrivait un import en double ; il
-s'agit en fait d'un import mal rangé (une seule occurrence). Le lot
-d'instrumentation est commité (`264e530`) : docs et code sont de nouveau alignés
-sur `HEAD`. D1–D5 et D8 restent résolus.
+**D9 est tranché — ce n'est plus un drift.** La porte de génération ne
+discrimine pas : la même offre a donné `decision: true` (`chance` 6,5) puis
+`decision: false` (`chance` 5,8) à 32 minutes d'écart, même modèle, même
+`prompt_version`, contenu à 0,5 % près. Elle échantillonne du bruit autour d'un
+seuil, ce qui n'est pas une raison de la supprimer — elle écarte le hors-sujet
+franc — mais interdit de lui faire arbitrer la zone limite. Conséquence tenue
+dans le protocole : **choisir les offres du lot loin du seuil**. Détail et
+chiffres : [test-protocol.md](./test-protocol.md).
+
+**Corrigé depuis la passe précédente** : D9 est tranché (voir ci-dessus). Le
+code mort signalé est supprimé (`context.py`, `load_vault_layout`,
+`get_vault_layout`, `_PACKAGE_ROOT`, `VaultPaths.archive`, `safe_slug`, huit
+réexports de `app/llm/`, `offres/`, `python-slugify`). Les dix constats de la
+revue du 2026-10-21 sont traités, dont la double facturation des jetons en cache
+— qui faussait précisément les coûts du lot à venir. D1–D5 et D8 restent résolus.
 
 **Docs en place** — les trois fichiers de `docs/` gagnent leur place :
 - `architecture.md` (carte) et ce référentiel : **possédés** par `/document`,
-  régénérés en place, stamp `4798380`.
+  régénérés en place, stamp `dff6ad2`.
 - `test-protocol.md` (renommé depuis son ancien nom de fichier, `baseline`,
   pour se retrouver par une recherche du même nom) : **adopté comme protocole
   de vérification manuelle**. Désormais aussi régénéré par `/document`, qui y
@@ -51,7 +69,9 @@ docstring `_validate_url`) et l'aveuglement du check verbatim à la recompositio
 | `POST /analyze` | oui | `AnalyzeRequest` → `AnalyzeResponse` | Sérialisé par un `Semaphore(1)` : **une analyse à la fois**. Dédup URL en mémoire (fenêtre 30 s) avant le pipeline. |
 
 `AnalyzeRequest` : `url: HttpUrl`, `title: str`, `content: str` (**max 50 000**,
-verrouillé par test), `needs_fetch: bool`, `refresh: bool`.
+verrouillé par test), `needs_fetch: bool`, `refresh: bool`,
+`origin: "plugin"|"cli"` (défaut `plugin` — l'origine du contenu est **déclarée**,
+plus devinée de l'absence de fetch ; c'est elle qui donne `content_source`).
 `AnalyzeResponse` : `status` ∈ `success|deduplicated|error`, + champs synthèse
 (`company`, `position`, `decision`, `score_total`, `chance_rating`, `cost_usd`,
 `vault_path`, `error`).
@@ -78,8 +98,15 @@ echo "contenu" | python -m app.main <URL>
   erreur. Lancer via le client `uvicorn` **ignore** ces deux clés — c'est
   l'échappatoire assumée pour forcer un port (`--port 8010`).
 - Sans fichier → lit stdin. Contenu tronqué à `MAX_CLI_CONTENT` (50 000).
-- Fichier d'offre introuvable, répertoire au lieu d'un fichier ou fichier
+- Le chemin du fichier est développé (`~` compris) puis résolu ; « fichier
+  introuvable » affiche le chemin **saisi et résolu**. Répertoire ou fichier
   illisible → une ligne sur stderr et code 1 (pas de trace d'exception).
+- **Les arguments inconnus sont refusés** : tout argument commençant par `-` qui
+  n'est pas un drapeau connu, `--temperature` sans valeur ou non numérique, et
+  `--serve` mêlé aux drapeaux du mode analyse sortent en erreur avec l'usage.
+- Le mode CLI ferme Playwright dans un `finally` : sans cela, le navigateur était
+  détruit après la fermeture de la boucle (`RuntimeError: Event loop is closed`).
+- Les runs CLI portent `origin="cli"`, donc `content_source: cli` dans le journal.
 - `--temperature` n'affecte que la **génération** (lettre) : il copie l'`AppConfig`
   en profondeur pour ne pas polluer le cache `lru_cache` (décision « Pipeline
   accepte `app_config` optionnel »).
@@ -99,8 +126,12 @@ verbatim par champ avec les 10 premiers `misses` lisibles ; **issue humaine**
 `decision` du modèle ; fichier absent → « introuvable », sans faire échouer le
 rapport) ; taux de réussite des étapes best-effort ; **boucle entreprise**
 (itérations, synthèse forcée, recherches sans résultat) ; répartition
-`content_source`. Les cas de couverture (`case`) sont listés séparément, hors
-agrégats. Dès que le lot porte plus d'une `prompt_version`, coût, scores et
+`content_source`. La boucle entreprise distingue **recherches sans résultat** et
+**recherches en erreur** (un quota Brave épuisé ne se lit plus comme un manque de
+couverture). Chaque bloc de version affiche aussi les `generation_prompt_version`
+distinctes : sans elles, deux lettres produites par deux prompts différents
+seraient indiscernables. Les cas de couverture (`case`) sont listés séparément,
+hors agrégats. Dès que le lot porte plus d'une `prompt_version`, coût, scores et
 verbatim sont affichés **par version** au lieu d'être fondus dans une médiane
 commune. Aucun appel réseau, aucun coût.
 
@@ -134,23 +165,26 @@ commune. Aucun appel réseau, aucun coût.
   `keyWordsToUse` et `suggestions_cv.mots_cles` au texte de l'offre).
 - ⚠ drift D6 : `CompanyAnalyzer` est instancié avec la température `analysis`
   (pas de clé `company`).
-- ⚠ drift D9 : `_should_generate_letter(result, threshold)` renvoie `sa.decision`
-  tel quel quand `threshold <= 0` — le cas par défaut.
+- ⚠ debt (ex-D9, tranché) : `_should_generate_letter(result, threshold)` renvoie
+  `sa.decision` tel quel quand `threshold <= 0` — le cas par défaut. Mesuré : ce
+  booléen bascule d'un run à l'autre sur une entrée identique, donc la porte
+  échantillonne du bruit autour d'un seuil au lieu de séparer des offres. Elle
+  écarte le hors-sujet franc, rien de plus.
 - ⚠ debt D7 : `OutreachResult` importé à part (ligne 24), hors du groupe `app.models` (ligne 19).
 
 ### Services (`app/services/`)
 
 | Service | Méthode publique | Comportement / gotcha |
 |---|---|---|
-| `OfferAnalyzer` | `analyze(content, url) -> AnalysisResult` | Un appel LLM → JSON structuré. Lève `AnalysisError` si parsing/échec → **fait échouer le pipeline**. |
+| `OfferAnalyzer` | `analyze(content, url) -> AnalysisResult` | Un appel LLM → JSON structuré. Lève `AnalysisError` si parsing/échec → **fait échouer le pipeline**. Contrôle `stop_reason == "max_tokens"` **avant** tout le reste : une réponse tronquée est nommée comme telle (jetons produits + réglage à relever) au lieu de se présenter en erreur de syntaxe JSON à une position arbitraire. |
 | `CompanyAnalyzer` | `analyze(company_name, *, job_title="", job_location="", offer_url="") -> tuple[str \| None, dict]` | Boucle tool-use (`MAX_TOOL_ITERATIONS=5`) + Brave Search. Si la limite est atteinte, **appel final sans tools** pour forcer une synthèse (décision dédiée). Candidat n°1 au temps de run : jusqu'à 5 × (1 appel Brave + 1 appel LLM). Les trois paramètres nommés portent le contexte du poste visé dans la requête utilisateur (chacun optionnel, absent du message si vide) : sans eux, les requêtes Brave remplissaient le gabarit du prompt (effectifs, levées, SWOT) sans rapport avec le poste. Retourne **aussi** les stats de la boucle (itérations, requêtes, forçage, résultats vides), y compris en échec — un échec ayant consommé 5 itérations est précisément ce qu'on veut voir. |
-| `CoverLetterGenerator` | `generate(analysis, offer_content) -> str` | Best-effort dans le pipeline. `max_tokens=llm.max_tokens` (8192). |
+| `CoverLetterGenerator` | `generate(analysis, offer_content) -> str` | Best-effort dans le pipeline. `max_tokens=llm.max_tokens` (16384). |
 | `OutreachGenerator` | `generate(analysis, offer_content) -> OutreachResult` | Accroche LinkedIn + email + suggestions CV. `max_tokens=llm.max_tokens_outreach` (4096, clé config dédiée). |
 | `ContentFetcher` | `fetch_clean_text(url) -> str \| None` ; `capture_pdf(url) -> bytes \| None` | Anti-SSRF : `_validate_url` par **saut** (httpx `follow_redirects=False`, `MAX_REDIRECTS=5`) ; Playwright filtré par `_guard_route`. Limite DNS rebinding assumée. Browser Playwright lazy + persistant ; honore `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (Chromium système) si défini. `capture_pdf` attend `load` (pas `networkidle`, jamais atteint sur une page à chargement continu) puis un court délai de stabilisation (`PDF_STABILIZATION_DELAY_MS`) ; si la navigation expire quand même, le PDF est tenté malgré tout plutôt que de renvoyer `None`. |
-| `DocumentLoader` | `load() -> dict[str,str]` ; `build_system_blocks(instruction)` ; `build_system_text(instruction)` | Charge les docs perso du vault (glob) ; honore le flag `cache` par doc. **Ordre des blocs : docs cacheables (breakpoint), docs non cacheables, puis l'instruction du service — en dernier.** L'instruction diffère par service ; devant les documents, elle rompait le préfixe commun et chaque service payait sa propre écriture de cache (0,30 $ sur un run de 0,39 $, mesuré). Limite : le préfixe couvre outils + système, donc l'étape entreprise (qui a des outils) ne partage pas avec lettre/outreach. |
-| `ObsidianWriter` | `write(..., analysis_meta=None) -> Path` (le **fichier `.analyse.md`** écrit, pas le dossier — c'est lui qui porte le `status` humain, donc la jointure run ↔ vérité terrain) ; `company_exists` ; `url_already_analyzed` | Slug `Entreprise - Poste - Date` ; suffixe hash si `unknown`. `ensure_within` garde-fou path traversal. `analysis_meta` (optionnel) → écrit `prompt_version`/`model`/`temperature`/`cost_usd` au frontmatter `.analyse.md` (attribution, cf. ci-dessous). |
-| `BraveSearch` | (outil du CompanyAnalyzer) | Client REST httpx ; `BraveSearchError`. Désactivé si `BRAVE_API_KEY` vide. Émissions espacées d'au moins `MIN_INTERVAL_S` (1,1 s) : le plan gratuit tolère ~1 req/s, et deux recherches de la même itération partaient à 1 ms d'intervalle → `429`. Pas de reprise : un 429 remonte tel quel. |
-| `PromptLoader` | `load(key) -> str` | Vault (override) sinon constante Python. Fallbacks disponibles : `analysis`, `company`, `generation`, `outreach` — **pas** `context` (cf. code mort). En pratique : constantes Python (section `prompts` vide). |
+| `DocumentLoader` | `load() -> dict[str,str]` ; `build_system_blocks(instruction)` ; `build_system_text(instruction)` | Charge les docs perso du vault (glob) ; honore le flag `cache` par doc. **Le cache est validé à chaque appel** par signature (chemin, mtime, taille), globs réévalués : éditer le CV ou le document de personnalité prend effet au run suivant, sans redémarrage. Coût : un `stat()` par fichier déclaré et par appel. **Ordre des blocs : docs cacheables (breakpoint), docs non cacheables, puis l'instruction du service — en dernier.** L'instruction diffère par service ; devant les documents, elle rompait le préfixe commun et chaque service payait sa propre écriture de cache (0,30 $ sur un run de 0,39 $, mesuré). Limite : le préfixe couvre outils + système, donc l'étape entreprise (qui a des outils) ne partage pas avec lettre/outreach. |
+| `ObsidianWriter` | `write(..., analysis_meta=None, refresh=False) -> Path` (le **fichier `.analyse.md`** écrit, pas le dossier — c'est lui qui porte le `status` humain, donc la jointure run ↔ vérité terrain) ; `company_exists` ; `url_already_analyzed` | Slug `Entreprise - Poste - Date` ; suffixe hash si `unknown`. `ensure_within` garde-fou path traversal. `analysis_meta` (optionnel) → écrit `prompt_version`/`model`/`temperature`/`cost_usd` au frontmatter `.analyse.md` (attribution, cf. ci-dessous). **Fiche entité** : frontmatter `type`/`nom`/`slug`/`analyzed_at` écrit par le code, plus quatre champs lus dans le bloc d'ouverture du rapport du modèle sous **liste blanche** (`secteur`, `taille`, `maturite_data`, `score_culture`) — toute autre clé est ignorée avec un avertissement, les clés du code ne sont jamais écrasées, une valeur hors domaine devient `null`, et un rapport sans bloc s'écrit quand même (l'étape est best-effort : la perdre sur un problème de forme serait pire que perdre quatre colonnes). **`refresh`** : analyse, lettre et fiche entité sont écrites en `.vN.md`, les originaux gardant leurs annotations (`status`, `lettre_status`, `sent_at`, notes libres). |
+| `BraveSearch` | (outil du CompanyAnalyzer) | Client REST httpx ; `BraveSearchError`. Désactivé si `BRAVE_API_KEY` vide. Émissions espacées d'au moins `MIN_INTERVAL_S` (**1,5 s**) : le seuil réel mesuré est juste au-dessus de 1,16 s (1,159 s a pris un 429, 1,185 s et 1,23 s sont passés). **Une seule reprise, sur 429 uniquement**, au créneau suivant du limiteur. Le verrou est créé à la première utilisation et recréé si la boucle change — un `asyncio.Lock` de module se lie au premier event loop. Prouvé : 20 recherches, zéro 429. |
+| `PromptLoader` | `load(key) -> str` | **Source de vérité : le fichier du vault** déclaré dans `vault.prompts`. Le fichier est relu dès que sa signature (chemin, mtime, taille) change, donc une édition prend effet sans redémarrage. Une clé **déclarée** dont le fichier est absent, illisible ou vide après nettoyage lève `PromptError` — jamais de repli silencieux, qui ferait tourner le run avec un prompt que l'utilisateur croit avoir remplacé. Une clé **non déclarée** prend la constante de `app/prompts/` (la graine), avec un log qui le dit. Nettoyage appliqué au fichier : frontmatter, premier titre, clôture de code englobante. |
 
 ### Couche mesure (`app/utils/run_log.py`, `app/utils/verbatim.py`)
 
@@ -162,20 +196,27 @@ est partagé entre requêtes, les mesures non).
 | `set(**fields)` | Ajoute des champs à la ligne du run. |
 | `stage(name)` | Context manager synchrone ; enregistre la durée **même si le bloc lève** (l'étape qui a échoué est justement celle dont on veut la durée). |
 | `timed(name, coro)` | Variante pour une coroutine passée à `asyncio.gather`. |
-| `write()` | Écrit la ligne JSONL, ajoute `durations_s.total`. **Ne lève jamais** : une `OSError` est loggée en warning. |
+| `write()` | Écrit la ligne JSONL, ajoute `durations_s.total`. **Ne lève jamais** : sérialisation défensive (`default=str`) et `except Exception` loggé en warning. Elle est appelée dans le `finally` de `Pipeline.run` : une exception y transformerait une analyse réussie, vault écrit, en erreur 500. |
 
 Destination : `DEFAULT_RUN_LOG` = `runs.jsonl` à la racine du repo (git-ignoré).
 Surchargeable par le paramètre `path` — les tests s'appuient sur un fixture
 `autouse` dans `tests/conftest.py` qui repointe `DEFAULT_RUN_LOG` vers `tmp_path`.
 
 Champs de la ligne : `ts`, `url`, `status`, `error`, `refresh`, `prompt_version`,
-`model`, `temperature`, `content_chars_in`, `content_chars_used`, `content_source`
-(`plugin|fetch`), `analysis_cost_usd`, `run_cost_usd`, `company_name`, `position`,
-`vault_path` (le fichier `.analyse.md`, pas le dossier), `company_step`
-(`cached|ok|failed`), `company_iterations`,
-`company_searches` (les requêtes Brave en clair), `company_forced_final`,
-`company_empty_results`, `pdf_captured`, `letter_generated`,
-`outreach_generated`, `gate_passed`, `scores`, `verbatim`, `durations_s`.
+`generation_prompt_version`, `model`, `temperature`, `content_chars_in`,
+`content_chars_used`, `content_source` (`plugin|cli|fetch`), `analysis_cost_usd`,
+`run_cost_usd`, `company_name`, `position`, `vault_path` (le fichier
+`.analyse.md`, pas le dossier), `company_step` (`cached|ok|failed`),
+`company_iterations`, `company_searches` (les requêtes Brave en clair),
+`company_forced_final`, `company_empty_results`, `company_search_errors`,
+`pdf_captured`, `letter_generated`, `outreach_generated`, `letter_error` /
+`outreach_error` (la cause, tronquée à 300 caractères, présentes seulement en
+échec), `gate_passed`, `scores`, `verbatim`, `durations_s`.
+
+Les deux empreintes de prompt sont recalculées **à chaque run** à partir du texte
+réellement envoyé (`_refresh_prompts`), pas lues au démarrage : une édition de
+prompt dans le vault est donc attribuable, et une réécriture par un formateur
+est détectable.
 
 Deux champs facultatifs d'étiquetage, lus dans l'environnement du serveur au
 moment d'écrire la ligne (absents si les variables ne sont pas définies) :
@@ -206,7 +247,7 @@ passe aussi. Détecter ces cas demanderait un alignement de séquences.
 
 ### Couche LLM (`app/llm/`)
 
-- `create_llm_client(model_id, api_keys) -> LLMClient` : route par **préfixe**
+- `create_llm_client(model_id, api_keys, providers=None) -> LLMClient` : route par **préfixe**
   (`_PROVIDER_REGISTRY`). `claude-*` → `AnthropicLLMClient` ; `gpt-/o1-/o3-/o4-/chatgpt-`,
   `mistral`, `deepseek`, `groq/`, `gemini` → `OpenAILLMClient` (base_url adaptée ;
   `groq/` strippé). Clé API manquante → `ValueError` au démarrage.
@@ -216,6 +257,16 @@ passe aussi. Détecter ces cas demanderait un alignement de séquences.
   (function calling) — décision « format_* sur le Protocol, pas dans les services ».
 - `system_blocks` (cache_control Anthropic) : utilisés par le client Anthropic,
   aplatis en texte système par les autres.
+- `stop_reason` est à trois valeurs, provider-agnostiques : `tool_use`,
+  `max_tokens` (sortie coupée par la limite) et `end_turn`. Côté OpenAI il vient
+  de `finish_reason == "length"`.
+- **`Usage` normalise la sémantique, pas seulement les noms.** `input_tokens` ne
+  porte que l'entrée **non** mise en cache. Chez Anthropic c'est déjà le cas ;
+  chez OpenAI `prompt_tokens` inclut le cache, donc l'adaptateur soustrait
+  `prompt_tokens_details.cached_tokens`. Sans cette soustraction, le calcul de
+  coût facturait les jetons en cache une fois au tarif plein **puis** une fois au
+  tarif cache — sur un run réel, 23 552 des 27 472 jetons d'entrée étaient
+  concernés. Cf. anti-pattern « deux fournisseurs, une seule forme ».
 
 ### Config — clés qui comptent
 
@@ -232,11 +283,11 @@ Métier — le fichier actif est **`~/.config/jobset-match/config.yaml`** (et no
 
 | Section | Clé | Contrôle |
 |---|---|---|
-| `vault` | `vault_root`, `paths`, `personal_docs`, `prompts` | Racine vault, dossiers, docs perso (cacheables), override prompts. |
+| `vault` | `vault_root`, `paths`, `personal_docs`, `prompts` | Racine vault, dossiers (`applications`, `companies`), docs perso (cacheables), et **fichiers de prompts** : une clé par prompt, chemin relatif au vault (`05_Resources/Prompts/analysis.md`…). Clé déclarée sans fichier → le run échoue ; clé absente → constante Python. `extra="forbid"` sur les trois modèles de cette section : une coquille comme `companie` est refusée au démarrage au lieu d'être ignorée. |
 | `llm` | `models.{default,analysis,company,generation,outreach}` | Modèle par service ; vide → `default`. Préfixe → provider. |
 | `llm` | `providers.<nom>.{base_url,api_key_env}` | Provider compatible OpenAI déclaré (passerelle, serveur local) ; un modèle s'y rattache par le préfixe `<nom>/`. Déclaré > registre intégré. `api_key_env` nomme la variable, ne porte pas la clé. |
-| `llm` | `temperatures.{analysis,generation,outreach}` | Température par tâche. ⚠ D6 : pas de clé `company` (réutilise `analysis`). |
-| `llm` | `max_tokens` | 8192 par défaut (offer/company/lettre). |
+| `llm` | `temperatures.{analysis,company,generation,outreach}` | Température par tâche ; toute autre clé est **refusée** au chargement (le message nomme la clé fautive et liste les admises). ⚠ D6 : `company` est admise mais n'est lue par aucun code — l'étape entreprise réutilise `analysis`. |
+| `llm` | `max_tokens` | **16384** par défaut (offre/entreprise/lettre). Relevé depuis 8192 : une analyse d'offre verbeuse rendait un JSON coupé en plein milieu, et la synthèse entreprise pressait contre le plafond (7695, 8075, puis exactement 8192). Le plafond était le nôtre, pas celui du modèle. |
 | `llm` | `max_tokens_outreach` | 4096 par défaut (sorties courtes : accroche + email). |
 | `server` | `score_threshold` | Seuil sur `chanceRating` (**échelle 1-10**, cf. `prompts/analysis.py`). `0.0` = toujours générer. ⚠ D9. |
 | `server` | `host`, `port` | Bind serveur (défaut `127.0.0.1:8000`), lus par `python -m app.main --serve`. Le client `uvicorn` ne les lit pas. |
@@ -252,7 +303,7 @@ frontmatter, en plus des scores : `prompt_version` (sha256[:8] **automatique** d
 prompt `analysis`, via `app/utils/prompt_version.py`), `model`, `temperature`,
 `cost_usd` (coût de l'analyse **seule**, capturé avant entreprise/lettre/outreach).
 
-- **A/B** : ré-analyser une offre après avoir édité `app/prompts/analysis.py`
+- **A/B** : ré-analyser une offre après avoir édité le prompt **dans le vault**
   (`--refresh`) crée `.analyse.vN.md` avec un nouveau `prompt_version` → comparaison
   côte à côte (Obsidian Bases : grouper par `prompt_version` / `model`).
   Le même `prompt_version` segmente aussi les lignes de `runs.jsonl`.

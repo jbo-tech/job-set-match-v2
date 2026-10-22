@@ -1,6 +1,6 @@
 ---
-generated_from_commit: 4798380
-generated_on: 2026-09-18
+generated_from_commit: dff6ad2
+generated_on: 2026-10-21
 ---
 
 # Architecture — Job Set & Match V2
@@ -44,8 +44,13 @@ Pour comprendre le système, lire dans cet ordre :
 6. **`app/llm/*`** — l'abstraction multi-provider (Protocol + factory). À lire
    quand on veut comprendre comment un `model_id` devient un appel API.
 7. **`config.yaml` + `app/config.py`** — la config métier (vault, modèles,
-   températures, serveur) vs les secrets (`.env`).
-8. **`app/utils/run_log.py` + `app/utils/verbatim.py`** — la couche de mesure.
+   températures, serveur) vs les secrets (`.env`). Tous les modèles sont en
+   `extra="forbid"` : une clé inconnue fait échouer le démarrage au lieu d'être
+   ignorée.
+8. **`app/services/prompt_loader.py`** — où vivent les prompts. Depuis le
+   2026-10-21, la source de vérité est le fichier du vault déclaré dans
+   `vault.prompts` ; les constantes de `app/prompts/` ne sont qu'une graine.
+9. **`app/utils/run_log.py` + `app/utils/verbatim.py`** — la couche de mesure.
    À lire en dernier : elle ne change rien au comportement, elle l'observe.
 
 ## Composants
@@ -56,8 +61,8 @@ Pour comprendre le système, lire dans cet ordre :
 | `app/pipeline.py` | Orchestrateur central : enchaîne fetch → analyse → entreprise → score gate → lettre/outreach → écriture vault, et mesure chaque étape. |
 | `app/config.py` | `Settings` (secrets `.env`) + `AppConfig` (métier `config.yaml`) ; `LLMModelsConfig.resolve()` mappe service→modèle. |
 | `app/models.py` | Schémas Pydantic : requête/réponse plugin, `AnalysisResult` (scoring), `OutreachResult`. |
-| `app/vault_layout.py` | Parse la section `vault` de `config.yaml` (chemins, docs perso cacheables, override prompts). |
-| `app/llm/` | Abstraction provider-agnostique : `protocol.py` (interface), `factory.py` (prefix→provider), clients Anthropic & OpenAI-compat. |
+| `app/vault_layout.py` | Parse la section `vault` de `config.yaml` (chemins, docs perso cacheables, fichiers de prompts). `extra="forbid"` : une clé inconnue est refusée. |
+| `app/llm/` | Abstraction provider-agnostique : `protocol.py` (interface), `factory.py` (prefix→provider), clients Anthropic & OpenAI-compat. Les adaptateurs **normalisent la sémantique** de `Usage` : `input_tokens` ne porte que l'entrée non mise en cache, quelle que soit la convention du fournisseur. |
 | `app/middleware/auth.py` | Vérifie `X-Auth-Token` (hmac.compare_digest) sauf chemins publics. |
 | `app/prompts/` | **Graine** des prompts LLM (analysis, company, generation, outreach). La source de vérité au runtime est le fichier du vault déclaré dans `vault.prompts` ; les constantes ne servent que pour une clé non déclarée. |
 | `app/services/offer_analyzer.py` | Scoring de l'offre via LLM → `AnalysisResult` (JSON structuré). |
@@ -65,11 +70,11 @@ Pour comprendre le système, lire dans cet ordre :
 | `app/services/cover_letter.py` | Génère la lettre de motivation (best-effort). |
 | `app/services/outreach_generator.py` | Génère accroche LinkedIn + email + suggestions CV → `OutreachResult`. |
 | `app/services/content_fetcher.py` | Fallback contenu (httpx+bs4) et capture PDF (Playwright). Validation anti-SSRF. |
-| `app/services/document_loader.py` | Charge les docs perso du vault (CV, pitch…) en blocs système cacheables. |
-| `app/services/obsidian_writer.py` | Écrit le dossier d'offre dans le vault ; dédup par URL et par entité. |
+| `app/services/document_loader.py` | Charge les docs perso du vault (CV, pitch…) en blocs système cacheables. Recharge ce qui a changé sur disque (signature chemin/mtime/taille) : éditer le CV ne demande pas de redémarrage. |
+| `app/services/obsidian_writer.py` | Écrit le dossier d'offre dans le vault ; dédup par URL et par entité ; frontmatter sur les quatre artefacts ; sur `refresh`, versionne (`.vN.md`) au lieu d'écraser analyse, lettre et fiche entité. |
 | `app/services/brave_search.py` | Client REST Brave Search (outil du CompanyAnalyzer). |
-| `app/services/prompt_loader.py` | Charge un prompt depuis le vault (override) ou les constantes Python (fallback). |
-| `app/utils/` | `dedup` (fenêtre anti-doublon), `paths` (slug + `ensure_within`), `token_logger` (coût par opération), `pricing` (coûts dynamiques), `prompt_version` (empreinte auto d'un prompt), **`run_log`** (durée par étape → `runs.jsonl`), **`verbatim`** (check déterministe des contrats de prompt). |
+| `app/services/prompt_loader.py` | Charge un prompt depuis le fichier du vault déclaré (**source de vérité**), relu quand il change ; `PromptError` si une clé déclarée est absente ou vide ; constante Python pour une clé non déclarée. |
+| `app/utils/` | `dedup` (fenêtre anti-doublon), `paths` (`vault_slug` + `ensure_within`), `token_logger` (coût par opération), `pricing` (coûts dynamiques), `prompt_version` (empreinte auto d'un prompt), **`run_log`** (durée par étape → `runs.jsonl`), **`verbatim`** (check déterministe des contrats de prompt). |
 | `scripts/runs_report.py` | Agrège `runs.jsonl` : issues, latence par étape, coût, dispersion des scores, contrat verbatim, étapes best-effort. |
 | `plugin/` | Extension Firefox MV3 : `extract.js` (contenu page), `service_worker.js` (POST backend, propage `refresh`), `popup` (UI + ré-analyse + config token, backend **loopback-only**). `sign.sh` signe l'extension (canal unlisted AMO). |
 
@@ -85,7 +90,8 @@ flowchart TD
     S --> D0[Dédup URL en mémoire<br/>fenêtre 30s]
     D0 --> R[Pipeline.run<br/>ouvre un RunRecorder]
 
-    R --> F[_maybe_fetch_fallback<br/>contenu trop court ?]
+    R --> RP[_refresh_prompts<br/>relit les 4 prompts du vault<br/>PromptError si cassé]
+    RP --> F[_maybe_fetch_fallback<br/>contenu trop court ?]
     F -->|oui| CF[ContentFetcher.fetch_clean_text<br/>httpx + bs4, anti-SSRF]
     F --> DV[Dédup vault<br/>url_already_analyzed]
 
@@ -128,6 +134,10 @@ Points clés du flux :
 - **Provider résolu par modèle** : chaque service reçoit un client LLM créé
   d'après le préfixe du `model_id` (voir `factory.py`). Un même provider peut
   servir plusieurs services ; un champ modèle vide retombe sur `default`.
+- **Prompts relus à chaque run** : `_refresh_prompts()` recharge les quatre
+  prompts et recalcule `prompt_version` / `generation_prompt_version`. Une
+  édition dans le vault prend donc effet sans redémarrage, et l'empreinte
+  enregistrée est celle du texte réellement envoyé — pas celle lue au démarrage.
 - **Mesure hors-bande** : le `RunRecorder` est ouvert en début de `run()` et
   écrit en `finally`. Un run dédupliqué ou en erreur produit donc une ligne lui
   aussi — le taux d'échec et la durée de l'étape qui a échoué sont des mesures.
@@ -142,10 +152,13 @@ Points clés du flux :
   `app/llm/factory.py` (`_PROVIDER_REGISTRY`) + clé API dans `Settings`
   (`config.py`). Ne pas toucher aux services : ils sont provider-agnostiques
   (ils ne voient que `LLMClient`).
-- **Changer un prompt** → `app/prompts/*.py` (source de vérité) ; override
-  optionnel via le vault (section `prompts` de `config.yaml` + `PromptLoader`).
-  Avant de toucher un prompt : nommer la métrique optimisée **et** celle qu'on
-  surveille (cf. anti-pattern « optimiser un nombre sans en surveiller un second »).
+- **Changer un prompt** → le fichier du vault déclaré dans `vault.prompts`
+  (`05_Resources/Prompts/*.md`). Les constantes de `app/prompts/` sont la graine
+  d'une installation neuve, pas le texte exécuté. Deux précautions : le dossier
+  doit rester **exclu du formateur Obsidian** (le plugin Linter renumérote les
+  listes ordonnées et réécrit silencieusement un prompt), et avant de toucher au
+  prompt, nommer la métrique optimisée **et** celle qu'on surveille (cf.
+  anti-pattern « optimiser un nombre sans en surveiller un second »).
 - **Ajouter une étape pipeline** → `app/pipeline.py`. Injecter les dépendances
   par le constructeur (pattern existant), garder le best-effort pour le non-critique,
   et **l'envelopper dans un `recorder.stage()`** — une étape non chronométrée ne se
