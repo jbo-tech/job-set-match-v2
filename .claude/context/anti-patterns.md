@@ -112,3 +112,28 @@ Erreurs rencontrées et comment les éviter. Ajoutés via `/retro`.
 **Cause** : le stamp mesure le commit, pas l'arbre de travail. Les deux divergent dès qu'on documente avant de committer.
 **Solution** : committer le lot **avant** `/document` quand c'est possible. Sinon, l'assumer explicitement (le noter dans `status.md`) pour que le « stale » suivant soit lu comme attendu et non comme un vrai écart. Règle générale : un indicateur de fraîcheur qu'on prend l'habitude d'ignorer ne vaut plus rien.
 **Date** : 2026-08-26
+
+### Un artefact lu par la machine, édité dans un espace humain
+**Problème** : les quatre prompts déplacés dans le vault ont été réécrits par le plugin Obsidian Linter quelques minutes après l'export. Les listes ordonnées ont été renumérotées (`2.` et `3.` devenus `1.`), les indentations converties, des lignes vides insérées. Le prompt d'analyse a perdu 164 caractères et la numérotation de ses sections.
+**Cause** : `lintOnFileChange: true` lintait tout fichier modifié sur disque. Un prompt est une donnée lue par la machine, pas de la prose : le mettre dans l'espace d'un éditeur l'expose à son formateur.
+**Solution** : exclure le dossier du formateur (`foldersToIgnore`, comme `05_Resources/Templates` l'était déjà), et garder une empreinte du texte réellement utilisé dans le journal de run (`prompt_version`, `generation_prompt_version`) pour que la réécriture soit détectable au lieu d'être muette. Comparer l'empreinte à la graine du dépôt après tout déplacement.
+**Date** : 2026-10-21
+
+### Deux fournisseurs, une seule forme, des sémantiques différentes
+**Problème** : les jetons lus en cache étaient facturés deux fois sur toute route compatible OpenAI — une fois au tarif d'entrée plein dans `input_tokens`, une fois au tarif cache. Sur un run réel, 23 552 des 27 472 jetons d'entrée étaient concernés : la composante « entrée » du coût était sept fois trop élevée.
+**Cause** : les deux adaptateurs remplissaient le même `Usage` en recopiant les champs du fournisseur. Chez Anthropic `input_tokens` **exclut** le cache, chez OpenAI `prompt_tokens` l'**inclut**. Les noms concordaient, les sémantiques non, et le défaut est resté invisible tant qu'un bug séparé mettait les champs de cache à zéro.
+**Solution** : à la frontière d'un adaptateur, normaliser la **sémantique** et pas seulement les noms de champs ; écrire dans la docstring du modèle commun ce que chaque champ compte exactement ; tester un cas où le cache domine l'entrée.
+**Date** : 2026-10-21
+
+### Une garantie écrite dans une docstring n'est pas une garantie
+**Problème** : `app/config.py` affirmait depuis des mois un `extra="forbid"` « de bout en bout », pour qu'une clé inconnue échoue bruyamment. `VaultLayout`, `VaultPaths` et `PersonalDoc` ne l'avaient pas — c'est-à-dire la plus grosse section de `config.yaml` éditée à la main. `llm.temperatures` acceptait n'importe quelle clé.
+**Cause** : la règle a été écrite une fois dans une docstring, puis les modèles ajoutés ensuite ne l'ont pas héritée. Rien ne vérifiait la promesse.
+**Solution** : une invariante qui porte sur plusieurs classes se tient par un test qui les parcourt, pas par une phrase. Quand une docstring promet une propriété globale, écrire le test qui la vérifie dans le même commit.
+**Date** : 2026-10-21
+
+### Un diagnostic précis placé derrière un contrôle général
+**Problème** : la garde « réponse coupée par `max_tokens` », écrite pour nommer une troncature, était placée après `if not response.text`. Une réponse tronquée avant tout bloc de texte levait donc « réponse LLM vide », exactement le message trompeur que la garde devait supprimer.
+**Cause** : la garde a été ajoutée à la suite du code existant, sans vérifier lequel des deux contrôles intercepte le cas visé.
+**Solution** : placer un contrôle du plus spécifique au plus général, et écrire le test sur le cas limite où les deux s'appliquent (ici : texte vide **et** `stop_reason == "max_tokens"`).
+**Date** : 2026-10-21
+

@@ -33,6 +33,8 @@ uv run playwright install chromium           # setup Playwright (si bundle dispo
 - CORS : restreint aux extensions Firefox (`moz-extension://`)
 
 ## Conventions
+- **Prompts** : la source de vérité au runtime est le fichier du vault déclaré dans `vault.prompts` (`05_Resources/Prompts/*.md`). Les constantes de `app/prompts/` ne sont qu'une graine, utilisée quand la clé n'est pas déclarée. Une clé déclarée sans fichier fait échouer le run, et les prompts sont relus à chaque run : une édition prend effet sans redémarrage.
+- **Le dossier des prompts doit rester exclu du formateur Obsidian** (plugin Linter, `foldersToIgnore`) : il renumérote les listes ordonnées et change les indentations, donc il réécrit silencieusement un prompt. `generation_prompt_version` et `prompt_version` dans `runs.jsonl` sont là pour le détecter.
 - Commentaires et docstrings : français
 - Noms de variables/fonctions : anglais
 - Commits : anglais, conventional commits

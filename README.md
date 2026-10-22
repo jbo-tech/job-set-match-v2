@@ -176,7 +176,8 @@ If you already have this file from another project (llm-sparring, claude-code-x)
 | Section | Cle | Description | Defaut |
 |---------|-----|-------------|--------|
 | `vault` | `vault_root` | Chemin absolu vers le vault Obsidian | *requis* |
-| `vault` | `paths` | Chemins relatifs (applications, companies, archive) | voir fichier |
+| `vault` | `paths` | Chemins relatifs (applications, companies) | voir fichier |
+| `vault` | `prompts` | Fichiers de prompts du vault, une cle par prompt (`analysis`, `company`, `generation`, `outreach`). **Source de verite au runtime.** Une cle declaree sans fichier fait echouer le run ; une cle absente retombe sur la constante de `app/prompts/` | `{}` |
 | `vault` | `personal_docs` | Docs perso injectes dans les prompts | voir fichier |
 | `llm.models` | `default` | Modele par defaut | `claude-sonnet-4-20250514` |
 | `llm.models` | `analysis` | Override modele analyse offre | `""` (fallback) |
@@ -184,7 +185,7 @@ If you already have this file from another project (llm-sparring, claude-code-x)
 | `llm.models` | `generation` | Override modele generation lettre | `""` (fallback) |
 | `llm.models` | `outreach` | Override modele outreach | `""` (fallback) |
 | `llm` | `temperatures` | Temperature par tache : `analysis` (scoring, ~0.2), `generation` (lettre, ~0.7), `outreach` (~0.5) | `0.2 / 0.7 / 0.5` |
-| `llm` | `max_tokens` | Tokens max par reponse LLM | `8192` |
+| `llm` | `max_tokens` | Tokens max par reponse LLM | `16384` |
 | `llm` | `max_tokens_outreach` | Tokens max pour l'outreach (sorties courtes) | `4096` |
 | `server` | `score_threshold` | Seuil `chanceRating` (1-10) pour generer la lettre. `0.0` = toujours | `0.0` |
 | `server` | `host` / `port` | Bind serveur, lu par `--serve` (le client `uvicorn` les ignore) | `127.0.0.1:8000` |
@@ -251,7 +252,8 @@ app/                          # Backend FastAPI + logique metier
     auth.py                   # Middleware auth — verifie X-Auth-Token sur chaque requete
 
   prompts/
-    __init__.py               # Re-exporte les constantes de prompts
+    __init__.py               # Re-exporte les constantes de prompts (graine : servent quand
+                              # la cle n'est pas declaree dans vault.prompts)
     analysis.py               # ANALYSIS_PROMPT — grille d'evaluation offre/profil (JSON)
     company.py                # COMPANY_PROMPT — template rapport entreprise (Markdown)
     generation.py             # GENERATION_PROMPT — template lettre de motivation
@@ -266,7 +268,8 @@ app/                          # Backend FastAPI + logique metier
     obsidian_writer.py        # Ecrit les artefacts dans le vault (offre, analyse, lettre, PDF)
     offer_analyzer.py         # Analyse offre via LLM (ANALYSIS_PROMPT + docs perso)
     outreach_generator.py     # Generation accroche LinkedIn, email intro, suggestions CV
-    prompt_loader.py          # Charge les prompts (repo first, vault override optionnel)
+    prompt_loader.py          # Charge les prompts du vault (source de verite ; releve a chaud,
+                              # echoue si une cle declaree est absente ou vide)
 
   utils/
     dedup.py                  # Anti-doublon URL par fenetre temporelle (30s)

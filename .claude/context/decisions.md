@@ -254,3 +254,28 @@ Décisions techniques et leur contexte. Ajoutés via `/retro`.
 **Alternatives** : `difflib.SequenceMatcher` avec ratio (coût), match exact seul (trop de faux positifs), juge LLM (retombe dans l'auto-évaluation qu'on cherche justement à éviter).
 **Limite assumée** : la couverture par mots ne voit pas la recomposition — une phrase assemblée à partir de trois passages réels passe, un détail faux dans une phrase recopiée passe aussi. Documenté dans la docstring et dans `docs/test-protocol.md`.
 **Date** : 2026-08-25
+
+### Les prompts vivent dans le vault, le dépôt n'en garde qu'une graine
+**Décision** : la source de vérité des prompts au runtime est le fichier du vault déclaré dans `vault.prompts` (`05_Resources/Prompts/*.md`). Les constantes de `app/prompts/` ne servent plus que de graine pour une clé non déclarée. Une clé déclarée dont le fichier est absent ou vide **fait échouer le run** au lieu de retomber en silence sur le code. Les quatre prompts sont relus à chaque run, et `prompt_version` / `generation_prompt_version` enregistrent l'empreinte du texte réellement utilisé.
+**Contexte** : « conserver dans Obsidian l'intelligence et dans le dépôt la partie exécution ». Le mécanisme existait mais `prompts: {}` : tout venait du code, et une édition n'aurait de toute façon pas eu d'effet avant un redémarrage, puisque `Pipeline.__init__` lisait les prompts une seule fois.
+**Alternatives considérées** : garder le repli silencieux sur le code (écarté : un run mesuré avec un prompt que l'utilisateur croit avoir remplacé est une mesure fausse) ; garder les prompts dans le dépôt (écarté : l'itération sur le prompt est un travail de contenu, pas de code).
+**Date** : 2026-10-21
+
+### La fiche entité porte un frontmatter, dont quatre champs viennent du modèle
+**Décision** : le rapport d'entreprise commence par un bloc YAML à quatre clés — `secteur`, `taille` (`TPE`/`PME`/`ETI`/`grand groupe`), `maturite_data` et `score_culture`. L'écriture applique une liste blanche : ces quatre clés et rien d'autre, les clés du code (`type`, `nom`, `slug`, `analyzed_at`) ne sont jamais écrasées, une valeur hors domaine devient `null` avec un avertissement, et un rapport sans bloc s'écrit quand même. `maturite_data` et `score_culture` **reprennent** les notes « Tech Maturity Score » et « Culture score » du corps du rapport, sur la même échelle 1-5.
+**Contexte** : les colonnes du tableau de bord Obsidian restaient vides parce que la fiche était écrite en Markdown brut ; Bases n'interroge que le frontmatter.
+**Alternatives considérées** : demander du JSON enveloppant le rapport (écarté : un long markdown dans une chaîne JSON, on a déjà perdu une réponse sur une virgule traînante) ; une note de culture sur 0-10 (écartée : le corps du rapport note déjà la culture sur 1-5, deux échelles pour une même grandeur rendent la note du frontmatter non rattachable à sa justification).
+**Date** : 2026-10-21
+
+### `refresh` versionne au lieu d'écraser, pour les trois artefacts annotés à la main
+**Décision** : un run `--refresh` écrit `.analyse.vN.md`, `.lettre.vN.md` et `{Entreprise}.vN.md` plutôt que d'écraser. Les originaux gardent leurs annotations : `status`, `lettre_status`, `sent_at`, et les notes libres des fiches entité.
+**Contexte** : `refresh` contournait le cache de lecture mais pas la garde d'écriture, donc le rapport d'entreprise fraîchement payé était jeté ; et `.lettre.md` était écrasée, y compris une lettre déjà marquée envoyée.
+**Alternatives considérées** : fusionner les frontmatters (écarté : illisible et irréversible) ; ne rien écrire sur refresh (écarté : le run a été payé).
+**Date** : 2026-10-21
+
+### La configuration et le CLI refusent ce qu'ils ne comprennent pas
+**Décision** : `extra="forbid"` étendu à `VaultLayout`, `VaultPaths` et `PersonalDoc` ; `llm.temperatures` restreinte à `analysis`, `company`, `generation`, `outreach` ; le CLI rejette un drapeau inconnu, `--temperature` sans valeur ou non numérique, et `--serve` combiné aux drapeaux du mode analyse.
+**Contexte** : une coquille comme `vault.paths.companie` démarrait sans broncher et la valeur était ignorée ; `--temperature` en dernier argument échouait sur « fichier introuvable : --temperature ».
+**Alternatives considérées** : avertir sans échouer (écarté : un avertissement dans un log de 57 Ko n'est pas lu).
+**Date** : 2026-10-21
+
