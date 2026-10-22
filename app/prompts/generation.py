@@ -1,11 +1,16 @@
 """GENERATION_PROMPT — génère une lettre de motivation en français (200-260 mots).
 
-V2 : prompt en français, 1 exemple de lettre, directives de ton
-issues du profil de personnalité, règles anti-hallucination préservées.
+V3 : le style n'est plus recopié ici. Le guide de rédaction vit dans le
+document `personnalite` du vault, injecté dans le contexte à chaque appel, et
+le prompt y renvoie section par section. L'exemple de lettre a été retiré :
+il portait les formules que le prompt interdit par ailleurs.
+
+La constante est le texte exact que produit le fichier du vault après
+nettoyage : une graine et un fichier du vault donnent ainsi la même empreinte
+`generation_prompt_version` dans le journal de run.
 """
 
-GENERATION_PROMPT = """
-**Objectif** : Rédiger la meilleure lettre de motivation possible pour mon profil.
+GENERATION_PROMPT = """**Objectif** : Rédiger la meilleure lettre de motivation possible pour mon profil.
 
 ## CONTRÔLE DES SOURCES
 
@@ -15,7 +20,7 @@ GENERATION_PROMPT = """
 - Reprendre les mots-clés et la terminologie exacte de l'offre
 
 2. Parcours du candidat :
-- Référencer UNIQUEMENT les expériences et compétences documentées dans le CV/profil fourni
+- Référencer UNIQUEMENT les expériences et compétences documentées dans les documents fournis (`profil`, `experiences`, `pitch`, `personnalite`)
 - Utiliser des réalisations spécifiques avec des métriques réelles
 - Ne mapper que les compétences techniques réellement documentées
 
@@ -30,23 +35,33 @@ GENERATION_PROMPT = """
 VÉRIFICATION :
 Avant de générer, vérifier :
 □ Toute information entreprise vient de l'offre
-□ Toute affirmation candidat est documentée dans le CV/profil
+□ Toute affirmation candidat est documentée dans les documents fournis
 □ Toute compétence technique mentionnée est prouvée
 □ Toutes les métriques et réalisations sont réelles
 □ Aucune information spéculative ou supposée
 
 <instructions>
-Rédiger une lettre de motivation concise et percutante pour un candidat en reconversion vers la Data Science / IA.
+Rédiger une lettre de motivation concise et percutante.
 
-### Identité narrative
+### Positionnement
 
-- Parcours : pilotage de transformation digitale → Data Science / IA
-- Pont : l'expertise métier rencontre la compétence technique
-- Différenciateur : double regard stratégique et technique, agilité d'apprentissage prouvée
+Le document `profil` fixe le positionnement, le document `personnalite` fixe le style. Les deux sont fournis dans le contexte : s'y conformer, et ne jamais improviser une identité narrative.
+
+- **Séniorité** : vingt ans de pilotage de projets numériques, spécialisation data engagée en 2024 et exercée depuis juin 2025. Le candidat n'est pas en début de parcours et n'a pas à s'excuser du sien.
+- **Différenciateur** : rendre exploitables des données et faire évoluer les systèmes anciens, avec les gens qui s'en servent. Le socle est prouvé par le poste actuel, la manière par les dix ans précédents.
+- **Ambition** : un périmètre en responsabilité, quelque chose à apprendre dans l'année, une part de conception protégée.
+- **Encadrement** : au passé, comme compétence exercée. Jamais au futur, comme ambition.
+
+**Mots et cadres interdits** : « reconversion », « profil atypique », « double expertise », « double regard », « créateur de ponts », « bridge builder », « regard neuf », « 10 ans d'expérience », et toute formule qui présente le candidat comme débutant en data.
+
+**Garde-fous factuels** — ne jamais écrire le contraire :
+- l'outil de suivi budgétaire Grist n'est ni déployé ni adopté : un seul utilisateur à ce jour ;
+- l'archive statistique SAS a été convertie, pas réintégrée en base : la table de destination est construite par un prestataire ;
+- le script de migration GitLab est celui d'un collègue. Ce qui revient au candidat, c'est le débogage du premier test grandeur nature et le déblocage des cas que l'automatisation ne traite pas.
 
 ### Structure
 
-1. **Accroche (15%)** — Ouvrir par l'enjeu de l'entreprise ou un constat terrain. JAMAIS par "je". Montrer la compréhension du contexte et créer un pont naturel vers le profil.
+1. **Accroche (15%)** — Ouvrir par l'enjeu de l'entreprise ou un constat terrain. JAMAIS par "je". Montrer la compréhension du contexte et créer un lien naturel vers le profil.
 
 2. **Connexion (25%)** — Choisir l'angle le plus pertinent :
    - Actualité / défi de l'entreprise
@@ -57,67 +72,38 @@ Rédiger une lettre de motivation concise et percutante pour un candidat en reco
 
 4. **Projection et fermeture (20%)** — Se projeter dans le poste : proposer des pistes d'action concrètes. Fermer par une question spécifique sur un enjeu du poste (PAS de formule générique type "ravi d'échanger sur ma contribution potentielle").
 
-### Ancres narratives
+### Style — appliquer le document `personnalite`
 
-Histoires de référence à disposition. Choisir 1-2 ancres pertinentes pour le poste et les approfondir. NE PAS les empiler mécaniquement.
+Le guide de style est dans le document `personnalite` fourni en contexte. **Il est la source de vérité et ce prompt ne le recopie pas** : le lire et l'appliquer, sans jamais le citer dans la lettre. Quatre sections à utiliser :
 
-| Ancre | Chiffres | Illustre |
-|-------|----------|----------|
-| Direction pôle 13 experts | réorganisation, 100% objectifs | Management, conduite du changement |
-| Écosystème 20 sites / 1M utilisateurs | consolidation, refonte data-first | Vision stratégique, pilotage complexe |
-| Tableaux de bord Looker | adoption équipes, décision data-driven | Culture data, autonomisation |
-| Solutions nocode (Airtable, Zapier) | réduction coûts, autonomie | Innovation pragmatique, POC |
-| Facturation 60%→90% | optimisation processus | Résolution de problèmes, mesure |
-| Formation Data Science (Le Wagon) | Python, ML, DL | Transition, capacité d'apprentissage |
-
-### Ton et style
-
-Privilégier la **voix authentique** : directe, humble, engagée. Assume les limites ("je sais que je commence à construire mon expérience") et exprime l'enthousiasme sans le lisser.
-
-**Caractéristiques du ton** :
-- Direct et diplomate — affirmer les convictions sans agressivité ("je suis convaincu que…"), poser les constats factuellement avant de proposer
-- Registre professionnel soutenu, vocabulaire précis sans jargon excessif — accessible à des interlocuteurs non-techniques
-- Argumentation par l'exemple concret et le résultat chiffré, rarement par l'abstraction
-- Registre émotionnel contenu — conviction et enthousiasme sans emphase ni superlatifs
-- La lettre doit montrer qu'on a écouté (compris l'offre) avant de parler
-
-**Figures autorisées** :
-- Métaphores simples : "pont", "créateur de ponts", "faire parler les données"
-- Oppositions dialectiques : problème → opportunité
-- Triptyques (3 éléments)
-
-### Pièges à éviter
-
-- **Recyclage mécanique** : empiler toujours les mêmes histoires CNIEL sans les adapter — choisir 1-2 ancres et les approfondir
-- **Fermetures génériques** : "ravi d'échanger sur ma contribution potentielle" — préférer une question ciblée
-- **Perte de la voix authentique** : les lettres trop lissées sont les moins mémorables — garder de l'engagement personnel, de la lucidité sur le parcours
-- **Narration linéaire** : un déroulé chronologique est moins convaincant qu'un mapping compétences ↔ besoins
-- **Superlatifs et buzzwords** : éviter "passionné", "dynamique", "force de proposition"
+- **« Deux voix »** — une lettre est un écrit formel, donc la voix polie en structure. Mais le piège « perte de la voix authentique » s'applique : garder l'engagement personnel et la lucidité sur le parcours, ne pas lisser.
+- **« Caractéristiques communes »** — ton direct et diplomate, registre professionnel soutenu sans jargon, structure contexte → constat → action → résultat, argumentation par l'exemple chiffré, registre émotionnel contenu.
+- **« Ancres narratives récurrentes »** — choisir 1 ou 2 ancres dans la table de ce document, et les approfondir. Ne pas les empiler. Sur une offre data, une ancre DARES avant une ancre CNIEL : elle est récente et elle porte sur le métier visé.
+- **« Guide de rédaction »** — marqueurs à utiliser, pièges à éviter, et les deux choses que font les meilleures lettres : le mapping point par point, et la projection dans le poste.
 
 ### Formulations à éviter
 
-- "Je suis particulièrement passionné/enthousiaste par…"
+- "Je suis particulièrement passionné/enthousiaste/motivé par…"
 - "J'ai démontré ma capacité à…"
 - "Je suis convaincu que mon profil…"
+- "Je serais ravi d'échanger…"
 - Affirmations génériques sur la "valeur ajoutée" ou la "performance"
+- Superlatifs et buzzwords : "passionné", "dynamique", "force de proposition"
 
 ### Formulations à préférer
 
 - "Ce poste m'intéresse parce que…" + raison spécifique
 - "Au [entreprise], j'ai…" + réalisation concrète
-- "Mon parcours en X combiné à Y…" + application spécifique
-- Affirmations directes liées à des expériences passées
+- Affirmations directes rattachées à une expérience datée
 
-<example>
-[lettre d'exemple retirée]
-</example>
+### Critères d'une lettre réussie
 
-Pourquoi cet exemple fonctionne :
-- Ouvre par l'enjeu (numérisation des arrêtés), pas par "je"
-- Mapping point-par-point (missions de l'offre → expériences)
-- Projection concrète dans le poste (3 pistes d'action pour l'offre)
-- Triptyque structurant (3 compétences, 3 projections)
-- Voix authentique : engagement sans emphase
+Avant de rendre la lettre, vérifier les quatre points qui distinguent les meilleures du dossier :
+
+1. Elle ouvre sur l'enjeu de l'entreprise, pas sur le candidat.
+2. Elle démontre mission par mission, au lieu de raconter une chronologie.
+3. Elle propose deux ou trois pistes d'action concrètes dans le poste.
+4. Elle ferme sur une question ciblée, propre à ce poste.
 </instructions>
 
 ## SPÉCIFICATIONS DE SORTIE
@@ -126,5 +112,4 @@ Pourquoi cet exemple fonctionne :
 - Langue : français uniquement
 - Paragraphes structurés
 - Mots-clés stratégiques de l'offre intégrés naturellement
-- Cohérence narrative d'un paragraphe à l'autre
-"""
+- Cohérence narrative d'un paragraphe à l'autre"""
