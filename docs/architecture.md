@@ -1,6 +1,6 @@
 ---
-generated_from_commit: dff6ad2
-generated_on: 2026-10-21
+generated_from_commit: 34cab2f
+generated_on: 2026-10-22
 ---
 
 # Architecture — Job Set & Match V2
@@ -70,7 +70,7 @@ Pour comprendre le système, lire dans cet ordre :
 | `app/services/cover_letter.py` | Génère la lettre de motivation (best-effort). |
 | `app/services/outreach_generator.py` | Génère accroche LinkedIn + email + suggestions CV → `OutreachResult`. |
 | `app/services/content_fetcher.py` | Fallback contenu (httpx+bs4) et capture PDF (Playwright). Validation anti-SSRF. |
-| `app/services/document_loader.py` | Charge les docs perso du vault (CV, pitch…) en blocs système cacheables. Recharge ce qui a changé sur disque (signature chemin/mtime/taille) : éditer le CV ne demande pas de redémarrage. |
+| `app/services/document_loader.py` | Charge les docs perso déclarés dans `vault.personal_docs` (expériences, pitch, profil, personnalité) en blocs système cacheables. Recharge ce qui a changé sur disque (signature chemin/mtime/taille) : éditer un document ne demande pas de redémarrage. `fingerprint()` donne l'empreinte du contenu réellement envoyé — indifférente à un `touch` — enregistrée comme `docs_version` dans le journal. |
 | `app/services/obsidian_writer.py` | Écrit le dossier d'offre dans le vault ; dédup par URL et par entité ; frontmatter sur les quatre artefacts ; sur `refresh`, versionne (`.vN.md`) au lieu d'écraser analyse, lettre et fiche entité. |
 | `app/services/brave_search.py` | Client REST Brave Search (outil du CompanyAnalyzer). |
 | `app/services/prompt_loader.py` | Charge un prompt depuis le fichier du vault déclaré (**source de vérité**), relu quand il change ; `PromptError` si une clé déclarée est absente ou vide ; constante Python pour une clé non déclarée. |
@@ -143,6 +143,10 @@ Points clés du flux :
   aussi — le taux d'échec et la durée de l'étape qui a échoué sont des mesures.
   Dans un `gather`, **chaque branche est chronométrée séparément** : lancées
   ensemble, seule la plus lente compte, encore faut-il savoir laquelle.
+- **Ce qui a été envoyé est daté** : la ligne porte `prompt_version`,
+  `generation_prompt_version` et `docs_version` — l'empreinte des documents
+  personnels injectés. Deux lignes qui ne partagent pas ces trois empreintes ne
+  sont pas comparables, et c'est le rapport qui le dit, pas la mémoire.
 
 ## Frontières & points d'extension
 
@@ -154,7 +158,14 @@ Points clés du flux :
   (ils ne voient que `LLMClient`).
 - **Changer un prompt** → le fichier du vault déclaré dans `vault.prompts`
   (`05_Resources/Prompts/*.md`). Les constantes de `app/prompts/` sont la graine
-  d'une installation neuve, pas le texte exécuté. Deux précautions : le dossier
+  d'une installation neuve, pas le texte exécuté.
+- **Changer le style des lettres** → le document `personnalite` du vault, pas le
+  prompt. Depuis le 2026-10-22, `generation.md` ne recopie plus le guide de
+  rédaction : il renvoie à ses quatre sections (« Deux voix »,
+  « Caractéristiques communes », « Ancres narratives récurrentes », « Guide de
+  rédaction »), chargées dans le contexte à chaque appel. Une table d'ancres
+  recopiée dans le prompt avait déjà dérivé du vault, et c'est la copie que le
+  modèle suivait. Deux précautions : le dossier
   doit rester **exclu du formateur Obsidian** (le plugin Linter renumérote les
   listes ordonnées et réécrit silencieusement un prompt), et avant de toucher au
   prompt, nommer la métrique optimisée **et** celle qu'on surveille (cf.
