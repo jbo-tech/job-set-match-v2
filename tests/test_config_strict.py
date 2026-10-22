@@ -34,7 +34,9 @@ def test_unknown_key_in_vault_paths_rejected(tmp_path):
 
 def test_unknown_key_in_personal_doc_rejected(tmp_path):
     raw = _raw_example(tmp_path)
-    raw["vault"]["personal_docs"]["cv"]["cach"] = False
+    # Clé prise dans le fichier : le test ne dépend pas d'un doc perso précis.
+    first = next(iter(raw["vault"]["personal_docs"]))
+    raw["vault"]["personal_docs"][first]["cach"] = False
     with pytest.raises(ValidationError, match="cach"):
         AppConfig(**raw)
 

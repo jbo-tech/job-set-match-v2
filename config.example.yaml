@@ -9,10 +9,12 @@ vault:
     applications: 03_Applications
     companies: 02_Companies
 
+  # Ne declarer que les documents qui servent a l'analyse : tout ce qui est
+  # declare ici est envoye au modele a chaque appel. Un CV redondant avec les
+  # experiences, ou un document de preparation d'entretien, n'a rien a y faire.
+  # `cache: false` injecte un document sans le mettre en cache (l'API Anthropic
+  # plafonne a 4 points de cache).
   personal_docs:
-    cv:
-      path: 01_Profilage/Mon CV.md
-      cache: true
     experiences:
       path: 01_Profilage/Experiences/[!_]*.md
       cache: true
@@ -25,9 +27,6 @@ vault:
     personnalite:
       path: 01_Profilage/Personnalite.md
       cache: true
-    questions:
-      path: 01_Profilage/Questions cles.md
-      cache: false
 
   # Prompts : une clé par prompt (analysis, company, generation, outreach), chemin
   # relatif au vault, par exemple :
