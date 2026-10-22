@@ -429,3 +429,12 @@ async def test_prompt_modifie_entre_deux_runs_atteint_le_service(pipeline, tmp_p
     first, second = _run_records(tmp_path)
     assert first["prompt_version"] != second["prompt_version"]
     assert first["generation_prompt_version"] != second["generation_prompt_version"]
+
+
+async def test_docs_version_is_recorded_in_the_run_line(pipeline, tmp_path):
+    pipeline.doc_loader.fingerprint = lambda: "docs1234"
+
+    await pipeline.run(_make_request(refresh=True))
+
+    (record,) = _run_records(tmp_path)
+    assert record["docs_version"] == "docs1234"

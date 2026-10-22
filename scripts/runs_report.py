@@ -54,6 +54,18 @@ def _print_generation_versions(runs: list[dict]) -> None:
         print(f"  generation_prompt_version  {listing}")
 
 
+def _print_docs_versions(runs: list[dict]) -> None:
+    """Empreintes distinctes des documents personnels, avec leur nombre de runs.
+
+    Deux `docs_version` dans un bloc signalent des lignes non comparables :
+    les documents envoyés au modèle ont changé entre deux runs.
+    """
+    counts = Counter(r["docs_version"] for r in runs if r.get("docs_version"))
+    if counts:
+        listing = ", ".join(f"{v} ({n} runs)" for v, n in sorted(counts.items()))
+        print(f"  docs_version  {listing}")
+
+
 def _print_quality(ok: list[dict]) -> None:
     """Coût, dispersion des scores et contrat verbatim d'un ensemble de runs.
 
@@ -203,9 +215,11 @@ def report(runs: list[dict]) -> None:
             subset = [r for r in ok if r.get("prompt_version") == version]
             print(f"\n═══ prompt_version {version} — {len(subset)} runs")
             _print_generation_versions(subset)
+            _print_docs_versions(subset)
             _print_quality(subset)
     else:
         _print_generation_versions(ok)
+        _print_docs_versions(ok)
         _print_quality(ok)
 
     print("\n--- Étapes best-effort")

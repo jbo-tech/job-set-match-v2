@@ -205,3 +205,23 @@ def test_sans_empreinte_de_generation_la_ligne_est_absente(capsys):
     runs_report.report([_run(prompt_version="aaa")])
 
     assert "generation_prompt_version" not in capsys.readouterr().out
+
+
+def test_docs_versions_distinctes_sont_listees(capsys):
+    runs = [
+        _run(prompt_version="aaa", docs_version="d1"),
+        _run(prompt_version="aaa", docs_version="d1"),
+        _run(prompt_version="aaa", docs_version="d2"),
+    ]
+
+    runs_report.report(runs)
+    out = capsys.readouterr().out
+
+    assert "d1 (2 runs)" in out
+    assert "d2 (1 runs)" in out
+
+
+def test_sans_docs_version_la_ligne_est_absente(capsys):
+    runs_report.report([_run(prompt_version="aaa")])
+
+    assert "docs_version" not in capsys.readouterr().out

@@ -155,3 +155,40 @@ def test_log_not_repeated_when_nothing_changed(tmp_path, caplog):
         loader.load()
         loader.load()
     assert sum("Documents perso chargés" in r.message for r in caplog.records) == 1
+
+
+def test_fingerprint_is_stable_without_modification(tmp_path):
+    loader = _loader(tmp_path)
+
+    assert loader.fingerprint() == loader.fingerprint()
+
+
+def test_fingerprint_follows_an_edit_without_invalidate(tmp_path):
+    loader = _loader(tmp_path)
+    before = loader.fingerprint()
+
+    cv = tmp_path / "vault" / "01_Profilage" / "CV.md"
+    cv.write_text("CV modifié", encoding="utf-8")
+    os.utime(cv, ns=(1, 1))  # signature de cache sûrement différente
+
+    assert loader.fingerprint() != before
+
+
+def test_fingerprint_ignores_touch(tmp_path):
+    loader = _loader(tmp_path)
+    before = loader.fingerprint()
+
+    cv = tmp_path / "vault" / "01_Profilage" / "CV.md"
+    os.utime(cv, ns=(1, 1))
+    # Le cache est bien invalidé (nouvelle mtime), le contenu est relu.
+    assert loader.fingerprint() == before
+
+
+def test_fingerprint_changes_when_text_moves_to_another_key(tmp_path):
+    layout_a = _loader(tmp_path / "a")
+    layout_b = _loader(tmp_path / "b")
+    docs = tmp_path / "b" / "vault" / "01_Profilage"
+    (docs / "CV.md").write_text("questions clés", encoding="utf-8")
+    (docs / "Questions.md").write_text("contenu du CV", encoding="utf-8")
+
+    assert layout_a.fingerprint() != layout_b.fingerprint()

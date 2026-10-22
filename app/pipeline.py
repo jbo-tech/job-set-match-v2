@@ -130,6 +130,7 @@ class Pipeline:
                 refresh=refresh,
                 prompt_version=self.analysis_prompt_version,
                 generation_prompt_version=self.generation_prompt_version,
+                docs_version=self.doc_loader.fingerprint(),
                 model=self.analysis_model,
                 temperature=self.analysis_temperature,
                 content_chars_in=len(request.content),

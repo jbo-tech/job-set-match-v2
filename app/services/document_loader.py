@@ -17,9 +17,11 @@ API :
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
+from app.utils.prompt_version import prompt_fingerprint
 from app.vault_layout import VaultLayout
 
 logger = logging.getLogger(__name__)
@@ -184,6 +186,18 @@ class DocumentLoader:
         if not non_empty:
             return system_instruction
         return f"{_wrap_documents_xml(non_empty)}\n\n{system_instruction}"
+
+    def fingerprint(self) -> str:
+        """Empreinte du contenu réellement envoyé au modèle.
+
+        Porte sur les couples (clé, contenu) dans l'ordre de `personal_docs`,
+        et non sur les dates de fichiers : un `touch` ou une réécriture sans
+        changement de caractère laisse l'empreinte intacte. Les documents
+        vides ne sont pas envoyés au modèle, ils sont donc ignorés. Passe par
+        `load()` : l'empreinte suit une édition sans redémarrage.
+        """
+        sent = [[key, content] for key, content in self.load().items() if content]
+        return prompt_fingerprint(json.dumps(sent, ensure_ascii=False))
 
     def get(self, key: str) -> str:
         """Raccourci pour `load()[key]`. Retourne `""` si la clé est inconnue."""
