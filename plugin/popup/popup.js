@@ -60,6 +60,20 @@ function hideReanalyze() {
 // Analyse
 // -----------------------------------------------------------------------------
 
+// Envoie la demande d'analyse au background. Une seule reprise après 200 ms
+// si l'envoi rejette (page d'événement arrêtée, pas encore réveillée). La
+// reprise ne porte que sur l'envoi du message, donc avant tout POST : jamais
+// de boucle, le pipeline backend n'est pas idempotent côté coût.
+async function sendAnalyzeMessage(refresh) {
+  const message = { type: "analyze", refresh };
+  try {
+    return await browser.runtime.sendMessage(message);
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return await browser.runtime.sendMessage(message);
+  }
+}
+
 // `refresh=true` force la ré-analyse côté backend (bypass de l'anti-doublon),
 // déclenché par le bouton "Ré-analyser quand même".
 async function handleAnalyze(refresh = false) {
@@ -69,10 +83,7 @@ async function handleAnalyze(refresh = false) {
   setStatus("loading", "Analyse en cours (peut prendre 30–60s)…");
 
   try {
-    const response = await browser.runtime.sendMessage({
-      type: "analyze",
-      refresh,
-    });
+    const response = await sendAnalyzeMessage(refresh);
 
     if (!response) {
       setStatus("error", "Pas de réponse du service worker");
@@ -89,7 +100,11 @@ async function handleAnalyze(refresh = false) {
       setStatus("error", response.error || "Erreur inconnue");
     }
   } catch (err) {
-    setStatus("error", String(err.message || err));
+    // Seul l'envoi du message vers le background peut lever ici.
+    setStatus(
+      "error",
+      "Service de fond injoignable — recharge l'extension depuis about:debugging"
+    );
   } finally {
     analyzeBtn.disabled = false;
   }

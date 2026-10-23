@@ -48,10 +48,26 @@ async function extractActiveTab() {
     throw new Error("URL non supportée");
   }
 
-  const results = await browser.scripting.executeScript({
-    target: { tabId: tab.id },
-    files: ["content/extract.js"],
-  });
+  // Onglet endormi ou pas encore chargé : aucun processus de contenu vivant,
+  // l'injection échouerait avec un message Firefox illisible.
+  if (tab.discarded === true || tab.status !== "complete") {
+    throw new Error(
+      "Onglet en veille ou pas entièrement chargé — recharge l'onglet (F5) puis relance l'analyse"
+    );
+  }
+
+  let results;
+  try {
+    results = await browser.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ["content/extract.js"],
+    });
+  } catch (err) {
+    // L'URL est déjà affichée dans le popup : on ne la répète pas.
+    throw new Error(
+      "Injection dans l'onglet impossible (page non active ou inaccessible) — recharge l'onglet (F5) puis relance l'analyse"
+    );
+  }
 
   if (!results || !results[0] || results[0].result == null) {
     throw new Error("Extraction impossible (CSP ou page protégée)");
