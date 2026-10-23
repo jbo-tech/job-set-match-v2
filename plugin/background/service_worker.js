@@ -48,11 +48,17 @@ async function extractActiveTab() {
     throw new Error("URL non supportée");
   }
 
-  // Onglet endormi ou pas encore chargé : aucun processus de contenu vivant,
-  // l'injection échouerait avec un message Firefox illisible.
-  if (tab.discarded === true || tab.status !== "complete") {
+  // Onglet endormi : Firefox a libéré son processus de contenu, l'injection
+  // échouerait avec un message illisible. Le geste qui débloque diffère selon
+  // le cas, donc les deux messages diffèrent.
+  if (tab.discarded === true) {
     throw new Error(
-      "Onglet en veille ou pas entièrement chargé — recharge l'onglet (F5) puis relance l'analyse"
+      "Onglet en veille (Firefox a libéré la page) — recharge l'onglet (F5) puis relance l'analyse"
+    );
+  }
+  if (tab.status !== "complete") {
+    throw new Error(
+      "Page encore en chargement — attends la fin du chargement puis relance l'analyse"
     );
   }
 
@@ -63,9 +69,12 @@ async function extractActiveTab() {
       files: ["content/extract.js"],
     });
   } catch (err) {
+    // La cause brute reste dans la console du background : elle est illisible
+    // dans le popup, mais c'est elle qui sert au diagnostic d'un cas inconnu.
+    console.warn("executeScript a échoué :", err);
     // L'URL est déjà affichée dans le popup : on ne la répète pas.
     throw new Error(
-      "Injection dans l'onglet impossible (page non active ou inaccessible) — recharge l'onglet (F5) puis relance l'analyse"
+      "Injection dans l'onglet impossible (page protégée ou onglet inaccessible) — recharge l'onglet (F5) puis relance l'analyse"
     );
   }
 

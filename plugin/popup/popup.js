@@ -100,7 +100,10 @@ async function handleAnalyze(refresh = false) {
       setStatus("error", response.error || "Erreur inconnue");
     }
   } catch (err) {
-    // Seul l'envoi du message vers le background peut lever ici.
+    // Seul l'envoi du message vers le background peut lever ici. La cause
+    // brute va dans la console du popup : le message affiché dit quoi faire,
+    // la console dit ce qui s'est passé.
+    console.warn("sendMessage vers le background a échoué :", err);
     setStatus(
       "error",
       "Service de fond injoignable — recharge l'extension depuis about:debugging"
