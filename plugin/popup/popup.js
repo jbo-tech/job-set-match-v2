@@ -9,6 +9,7 @@
 
 const analyzeBtn = document.getElementById("analyze-btn");
 const reanalyzeBtn = document.getElementById("reanalyze-btn");
+const generateBtn = document.getElementById("generate-btn");
 const statusBox = document.getElementById("status");
 const statusMsg = statusBox.querySelector(".status-message");
 const resultBox = document.getElementById("result");
@@ -56,6 +57,18 @@ function hideReanalyze() {
   reanalyzeBtn.classList.add("hidden");
 }
 
+// Slug de l'analyse affichée, utilisé par le bouton de génération.
+let currentSlug = null;
+
+function showGenerate() {
+  generateBtn.disabled = false;
+  generateBtn.classList.remove("hidden");
+}
+
+function hideGenerate() {
+  generateBtn.classList.add("hidden");
+}
+
 // -----------------------------------------------------------------------------
 // Analyse
 // -----------------------------------------------------------------------------
@@ -80,6 +93,8 @@ async function handleAnalyze(refresh = false) {
   analyzeBtn.disabled = true;
   hideResult();
   hideReanalyze();
+  hideGenerate();
+  currentSlug = null;
   setStatus("loading", "Analyse en cours (peut prendre 30–60s)…");
 
   try {
@@ -93,6 +108,11 @@ async function handleAnalyze(refresh = false) {
     if (response.status === "success") {
       setStatus("success", "Analyse terminée — dossier créé.");
       showResult(response);
+      // NO-GO : les documents ne sont pas générés, on propose de les forcer.
+      if (response.decision === false && response.slug) {
+        currentSlug = response.slug;
+        showGenerate();
+      }
     } else if (response.status === "deduplicated") {
       setStatus("idle", "URL déjà analysée récemment (anti-doublon).");
       showReanalyze();
@@ -110,6 +130,48 @@ async function handleAnalyze(refresh = false) {
     );
   } finally {
     analyzeBtn.disabled = false;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Génération forcée (analyse NO-GO)
+// -----------------------------------------------------------------------------
+
+async function handleGenerate() {
+  if (!currentSlug) return;
+  generateBtn.disabled = true;
+  setStatus("loading", "Génération en cours (peut prendre ~60s)…");
+
+  try {
+    const response = await browser.runtime.sendMessage({
+      type: "generate",
+      slug: currentSlug,
+    });
+
+    if (!response) {
+      setStatus("error", "Pas de réponse du service worker");
+      generateBtn.disabled = false;
+      return;
+    }
+
+    if (response.status === "success") {
+      const parts = [];
+      if (response.letter_generated) parts.push("lettre");
+      if (response.outreach_generated) parts.push("message d'approche");
+      const what = parts.length ? parts.join(" + ") : "aucun document";
+      const cost =
+        response.cost_usd != null ? ` ($${response.cost_usd.toFixed(4)})` : "";
+      setStatus("success", `Documents générés : ${what}${cost}.`);
+      if (response.vault_path) resultVault.textContent = response.vault_path;
+      hideGenerate();
+    } else {
+      // Message serveur affiché tel quel ; le bouton reste dispo pour réessayer.
+      setStatus("error", response.error || "Erreur inconnue");
+      generateBtn.disabled = false;
+    }
+  } catch (err) {
+    setStatus("error", String(err.message || err));
+    generateBtn.disabled = false;
   }
 }
 
@@ -175,5 +237,6 @@ async function saveSettings() {
 // qui serait interprété comme `refresh` truthy si on branchait handleAnalyze nu.
 analyzeBtn.addEventListener("click", () => handleAnalyze(false));
 reanalyzeBtn.addEventListener("click", () => handleAnalyze(true));
+generateBtn.addEventListener("click", handleGenerate);
 saveSettingsBtn.addEventListener("click", saveSettings);
 loadSettings();

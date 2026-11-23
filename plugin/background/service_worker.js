@@ -134,6 +134,63 @@ async function postAnalyze(payload, token, refresh) {
   }
 }
 
+// Génération des documents (lettre, message) pour une analyse déjà en vault.
+// Même URL de base, même token et même gestion d'erreur que /analyze.
+async function postGenerate(slug, token) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const baseUrl = await getBackendUrl();
+
+  try {
+    const response = await fetch(`${baseUrl}/generate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Auth-Token": token,
+      },
+      // Le serveur rejette toute autre clé que "slug".
+      body: JSON.stringify({ slug }),
+      signal: controller.signal,
+    });
+
+    const data = await response.json().catch(() => ({
+      status: "error",
+      error: `HTTP ${response.status}`,
+    }));
+
+    if (!response.ok) {
+      // 401 : {"error": ...} ; 422 : corps de validation sans clé "error".
+      return {
+        status: "error",
+        error: data.error || `HTTP ${response.status}`,
+      };
+    }
+
+    return data;
+  } catch (err) {
+    if (err.name === "AbortError") {
+      return { status: "error", error: "Timeout (120s)" };
+    }
+    return { status: "error", error: String(err.message || err) };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function runGenerate(slug) {
+  const token = await getAuthToken();
+  if (!token) {
+    return {
+      status: "error",
+      error: "AUTH_TOKEN manquant — ouvre le popup et configure-le",
+    };
+  }
+  if (typeof slug !== "string" || !slug) {
+    return { status: "error", error: "Slug manquant" };
+  }
+  return postGenerate(slug, token);
+}
+
 // -----------------------------------------------------------------------------
 // Pipeline complet appelé par le popup
 // -----------------------------------------------------------------------------
@@ -162,6 +219,9 @@ async function runAnalysis(refresh = false) {
 browser.runtime.onMessage.addListener((message) => {
   if (message && message.type === "analyze") {
     return runAnalysis(Boolean(message.refresh));
+  }
+  if (message && message.type === "generate") {
+    return runGenerate(message.slug);
   }
   return Promise.resolve({ status: "error", error: "Message inconnu" });
 });
