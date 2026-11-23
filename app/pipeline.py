@@ -148,7 +148,10 @@ class Pipeline:
             if not refresh and self.obsidian_writer.url_already_analyzed(url_str):
                 logger.info("URL déjà analysée dans le vault, skip : %s", url_str)
                 recorder.set(status="deduplicated")
-                return AnalyzeResponse(status="deduplicated")
+                return AnalyzeResponse(
+                    status="deduplicated",
+                    slug=self.obsidian_writer.indexed_slug(url_str),
+                )
 
             analysis, pdf_bytes = await self._analyze_and_capture(content, url_str, recorder)
             # À ce stade, seule l'analyse d'offre a coûté (capture PDF gratuite,
@@ -217,6 +220,7 @@ class Pipeline:
                         "model": self.analysis_model,
                         "temperature": self.analysis_temperature,
                         "cost_usd": analysis_cost,
+                        "docs_version": self.doc_loader.fingerprint(),
                     },
                     refresh=refresh,
                 )
@@ -239,6 +243,7 @@ class Pipeline:
                 chance_rating=analysis.strategicRecommendations.shouldApply.chanceRating,
                 cost_usd=run_cost,
                 vault_path=str(vault_path),
+                slug=ObsidianWriter.slug_from_path(vault_path),
             )
 
         except AnalysisError as e:

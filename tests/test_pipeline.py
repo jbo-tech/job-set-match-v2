@@ -438,3 +438,13 @@ async def test_docs_version_is_recorded_in_the_run_line(pipeline, tmp_path):
 
     (record,) = _run_records(tmp_path)
     assert record["docs_version"] == "docs1234"
+
+
+async def test_response_carries_slug_on_success_and_deduplicated(pipeline):
+    first = await pipeline.run(_make_request())
+    second = await pipeline.run(_make_request())
+
+    assert first.status == "success"
+    assert first.slug and first.slug.startswith("Acme Corp - Data Engineer - ")
+    assert second.status == "deduplicated"
+    assert second.slug == first.slug

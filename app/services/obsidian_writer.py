@@ -1,7 +1,7 @@
 """Écriture des résultats d'analyse dans le vault Obsidian.
 
-Crée 4 artefacts plats dans `{vault_root}/{paths.applications}/` :
-  {slug}.offre.md, {slug}.analyse.md, {slug}.lettre.md, {slug}.pdf
+Crée 5 artefacts plats dans `{vault_root}/{paths.applications}/` :
+  {slug}.offre.md, {slug}.analyse.md, {slug}.analyse.json, {slug}.lettre.md, {slug}.pdf
 
 Slug : `{Entreprise} - {Poste} - {YYYY-MM-DD}` (espaces et accents préservés).
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from app.models import AnalysisResult, OutreachResult
+from app.models import AnalysisResult, OutreachResult, PersistedAnalysis
 from app.utils.paths import ensure_within, vault_slug
 from app.vault_layout import VaultLayout
 
@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 _COMPANY_META_KEYS = ("secteur", "taille", "maturite_data", "score_culture")
 _COMPANY_SIZES = ("TPE", "PME", "ETI", "grand groupe")
 _FRONTMATTER_RE = re.compile(r"\A\s*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
+
+
+class MissingAnalysisError(Exception):
+    """Aucun JSON d'analyse persisté pour ce slug."""
 
 
 class ObsidianWriter:
@@ -62,6 +66,52 @@ class ObsidianWriter:
             return False
         filename = f"{vault_slug(company_name)}.md"
         return (self.companies_dir / filename).exists()
+
+    @staticmethod
+    def slug_from_path(path: Path) -> str:
+        """Dérive le slug d'un fichier `{slug}.offre.md` ou `{slug}.analyse[.vN].md`."""
+        return re.sub(r"\.(offre|analyse)(\.v\d+)?\.(md|json)$", "", path.name)
+
+    def indexed_slug(self, url: str) -> str | None:
+        """Slug de l'offre déjà indexée pour cette URL, None si inconnue."""
+        path = self._url_index.get(url)
+        return self.slug_from_path(path) if path else None
+
+    def read_analysis(self, slug: str) -> PersistedAnalysis:
+        """Relit le JSON d'analyse de plus haute version (v2 > base).
+
+        Lève `MissingAnalysisError` si aucun JSON n'existe, et `ValueError` si
+        le slug sort du dossier des candidatures.
+        """
+        ensure_within(self.apps_dir / slug, self.apps_dir)
+        latest = self._latest_version(self.apps_dir / f"{slug}.analyse", ".json")
+        if latest is None:
+            raise MissingAnalysisError(
+                f"Aucun JSON d'analyse pour « {slug} » : l'analyse est antérieure "
+                "à la persistance JSON, relancer une analyse avec --refresh."
+            )
+        return PersistedAnalysis.model_validate_json(latest.read_text(encoding="utf-8"))
+
+    def read_company_report(self, company_name: str) -> str | None:
+        """Corps (sans frontmatter) de la dernière fiche entité, None si absente."""
+        latest = self._latest_version(
+            self.companies_dir / vault_slug(company_name), ".md"
+        )
+        if latest is None:
+            return None
+        text = latest.read_text(encoding="utf-8")
+        match = _FRONTMATTER_RE.match(text)
+        return text[match.end() :].lstrip("\n") if match else text
+
+    @staticmethod
+    def _latest_version(base: Path, suffix: str) -> Path | None:
+        """Fichier existant de plus haute version : `{base}.vN{suffix}` (N max) puis `{base}{suffix}`."""
+        for i in range(99, 1, -1):
+            candidate = base.with_name(f"{base.name}.v{i}{suffix}")
+            if candidate.exists():
+                return candidate
+        plain = base.with_name(f"{base.name}{suffix}")
+        return plain if plain.exists() else None
 
     def url_already_analyzed(self, url: str) -> bool:
         """Vérifie si une offre avec cette URL existe déjà dans le vault (O(1))."""
@@ -108,6 +158,9 @@ class ObsidianWriter:
         self._write_offre_md(slug, result, url, offer_content, offer_date)
         analyse_path = self._write_analyse_md(
             slug, result, url, offer_date, analysis_meta
+        )
+        self._write_analyse_json(
+            analyse_path, slug, result, url, offer_content, offer_date, analysis_meta
         )
 
         if cover_letter or outreach:
@@ -198,6 +251,30 @@ class ObsidianWriter:
         body = _render_analyse_body(result)
         self._write_md(target, frontmatter, body)
         return target
+
+    @staticmethod
+    def _write_analyse_json(
+        analyse_path: Path,
+        slug: str,
+        result: AnalysisResult,
+        url: str,
+        offer_content: str,
+        offer_date: date,
+        analysis_meta: dict | None,
+    ) -> None:
+        """Écrit `{slug}.analyse[.vN].json`, même racine que le `.analyse.md` écrit."""
+        meta = analysis_meta or {}
+        persisted = PersistedAnalysis(
+            slug=slug,
+            url=url,
+            analyzed_at=offer_date,
+            prompt_version=meta.get("prompt_version"),
+            docs_version=meta.get("docs_version"),
+            analysis=result,
+            offer_content=offer_content or result.offerContent,
+        )
+        target = analyse_path.with_suffix(".json")
+        target.write_text(persisted.model_dump_json(indent=2), encoding="utf-8")
 
     def _write_lettre_md(
         self,

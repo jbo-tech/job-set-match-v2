@@ -3,6 +3,8 @@
 from datetime import date
 from pathlib import Path
 
+import json
+
 import pytest
 import yaml
 
@@ -18,7 +20,9 @@ from app.models import (
     ShouldApply,
     StrategicRecommendations,
 )
-from app.services.obsidian_writer import ObsidianWriter
+from pydantic import ValidationError
+
+from app.services.obsidian_writer import MissingAnalysisError, ObsidianWriter
 from app.vault_layout import VaultLayout, VaultPaths
 
 
@@ -747,3 +751,102 @@ def test_refresh_without_existing_letter_writes_the_base_file(tmp_path: Path):
     slug = "Acme Corp - Data Engineer - 2026-04-22"
     assert (apps / f"{slug}.lettre.md").exists()
     assert not (apps / f"{slug}.lettre.v2.md").exists()
+
+
+# --- JSON persisté (lot 1) ---
+
+_SLUG = "Acme Corp - Data Engineer - 2026-04-22"
+
+
+def _write_one(writer: ObsidianWriter, **kw):
+    return writer.write(
+        _make_result(),
+        url="https://example.com/job/1",
+        offer_content="Contenu",
+        offer_date=date(2026, 4, 22),
+        analysis_meta={"prompt_version": "abc12345", "docs_version": "def67890"},
+        **kw,
+    )
+
+
+def test_analyse_json_written_and_round_trips(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    _write_one(writer)
+
+    assert (writer.apps_dir / f"{_SLUG}.analyse.json").exists()
+    persisted = writer.read_analysis(_SLUG)
+    assert persisted.slug == _SLUG
+    assert persisted.docs_version == "def67890"
+    assert persisted.prompt_version == "abc12345"
+    assert persisted.offer_content == "Contenu"
+    assert persisted.analysis == _make_result()
+
+
+def test_read_analysis_rejects_unknown_top_level_key(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    _write_one(writer)
+    path = writer.apps_dir / f"{_SLUG}.analyse.json"
+    data = json.loads(path.read_text())
+    data["inconnue"] = 1
+    path.write_text(json.dumps(data))
+
+    with pytest.raises(ValidationError):
+        writer.read_analysis(_SLUG)
+
+
+def test_read_analysis_rejects_unknown_nested_key(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    _write_one(writer)
+    path = writer.apps_dir / f"{_SLUG}.analyse.json"
+    data = json.loads(path.read_text())
+    data["analysis"]["strategicRecommendations"]["shouldApply"]["typo"] = 1
+    path.write_text(json.dumps(data))
+
+    with pytest.raises(ValidationError, match="typo"):
+        writer.read_analysis(_SLUG)
+
+
+def test_read_analysis_missing_json_raises(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    _write_one(writer)
+    (writer.apps_dir / f"{_SLUG}.analyse.json").unlink()
+
+    with pytest.raises(MissingAnalysisError, match="--refresh"):
+        writer.read_analysis(_SLUG)
+
+
+def test_read_analysis_prefers_v2(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    _write_one(writer)
+    writer.write(
+        _make_result(position="Data Engineer"),
+        url="https://example.com/job/1",
+        offer_content="Version 2",
+        offer_date=date(2026, 4, 22),
+    )
+
+    assert (writer.apps_dir / f"{_SLUG}.analyse.v2.json").exists()
+    assert writer.read_analysis(_SLUG).offer_content == "Version 2"
+
+
+def test_read_analysis_rejects_path_traversal(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    _write_one(writer)
+
+    with pytest.raises(ValueError, match="Path traversal"):
+        writer.read_analysis("../x")
+
+
+def test_read_company_report_returns_body_of_latest(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    writer.companies_dir.mkdir(parents=True)
+    (writer.companies_dir / "Acme Corp.md").write_text("---\nnom: Acme\n---\n\nAncien")
+    assert writer.read_company_report("Acme Corp") == "Ancien"
+
+    (writer.companies_dir / "Acme Corp.v2.md").write_text("---\nnom: Acme\n---\n\nRécent")
+    assert writer.read_company_report("Acme Corp") == "Récent"
+
+
+def test_read_company_report_absent_returns_none(tmp_path: Path):
+    writer = ObsidianWriter(_make_layout(tmp_path))
+    assert writer.read_company_report("Acme Corp") is None

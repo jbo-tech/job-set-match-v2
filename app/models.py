@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from datetime import date
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    ModelWrapValidatorHandler,
+    model_validator,
+)
 
 
 # =============================================================================
@@ -115,6 +123,65 @@ class AnalysisResult(BaseModel):
 
 
 # =============================================================================
+# Persistance — JSON relu par les générateurs (lot 1)
+# =============================================================================
+
+
+def _unknown_keys(raw: Any, known: Any, path: str = "") -> list[str]:
+    """Liste les clés de `raw` absentes de `known` (même forme, parcours récursif)."""
+    found: list[str] = []
+    if isinstance(raw, dict) and isinstance(known, dict):
+        for key, value in raw.items():
+            sub = f"{path}.{key}" if path else key
+            if key not in known:
+                found.append(sub)
+            else:
+                found.extend(_unknown_keys(value, known[key], sub))
+    elif isinstance(raw, list) and isinstance(known, list):
+        for i, (value, ref) in enumerate(zip(raw, known)):
+            found.extend(_unknown_keys(value, ref, f"{path}[{i}]"))
+    return found
+
+
+class PersistedAnalysis(BaseModel):
+    """Analyse persistée à côté du `.analyse.md` (`{slug}.analyse.json`).
+
+    Source de vérité relue par les générateurs : toute clé inconnue est refusée,
+    y compris dans `analysis` (voir `_reject_unknown_nested_keys`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    slug: str
+    url: str
+    analyzed_at: date
+    prompt_version: str | None = None
+    docs_version: str | None = None
+    analysis: AnalysisResult
+    offer_content: str
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _reject_unknown_nested_keys(
+        cls, data: Any, handler: ModelWrapValidatorHandler["PersistedAnalysis"]
+    ) -> "PersistedAnalysis":
+        """Étend `extra="forbid"` aux modèles imbriqués.
+
+        `AnalysisResult` reste permissif (il parse la sortie du LLM, qui peut
+        ajouter des clés). Ici, on valide d'abord, puis on cherche dans l'entrée
+        brute toute clé que le modèle validé, re-sérialisé, ne contient pas.
+        """
+        model = handler(data)
+        if isinstance(data, dict) and isinstance(data.get("analysis"), dict):
+            known = model.analysis.model_dump(mode="json")
+            unknown = _unknown_keys(data["analysis"], known, "analysis")
+            if unknown:
+                raise ValueError(f"Clés inconnues dans l'analyse : {unknown}")
+        return model
+
+
+# =============================================================================
 # Outreach — accroche LinkedIn, email, suggestions CV
 # =============================================================================
 
@@ -159,4 +226,5 @@ class AnalyzeResponse(BaseModel):
     chance_rating: float | None = None
     cost_usd: float | None = None
     vault_path: str | None = None
+    slug: str | None = None
     error: str | None = None
