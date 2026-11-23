@@ -12,18 +12,22 @@ par le code aujourd'hui. Liste = ta to-do d'arbitrage.
 
 | # | Type | Quoi | Où regarder | Question |
 |---|---|---|---|---|
-| D6 | Choix non tracé (mineur) | `CompanyAnalyzer` utilise `temperatures.get("analysis", 0.2)`. La clé `company` est désormais **admise** par le validateur de config, mais aucun code ne la lit : la déclarer serait sans effet, en silence. | [`app/pipeline.py:77`](../app/pipeline.py), `app/config.py` (`_TEMPERATURE_KEYS`) | Lire la clé `company`, ou la retirer des clés admises ? |
+| D6 | Choix non tracé (mineur) | `CompanyAnalyzer` utilise `temperatures.get("analysis", 0.2)`. La clé `company` est désormais **admise** par le validateur de config, mais aucun code ne la lit : la déclarer serait sans effet, en silence. | [`app/pipeline.py:85`](../app/pipeline.py), `app/config.py` (`_TEMPERATURE_KEYS`) | Lire la clé `company`, ou la retirer des clés admises ? |
 | D7 | Dette cosmétique | Import mal rangé : `from app.models import OutreachResult` (ligne 24) isolé au milieu des imports `services`, au lieu du groupe `app.models` ligne 19. `ruff` ne le signale pas (pas de règle isort activée). | `app/pipeline.py:19,24` | Regrouper, ou activer la règle isort qui l'aurait vu ? |
 | Dette | **Rien ne vérifie que le style est appliqué** | Depuis le 2026-10-22 le prompt de lettre renvoie au document `personnalite` et interdit une liste de mots (« reconversion », « double expertise », « créateur de ponts »…). Aucun code ne le contrôle : le check verbatim ne regarde que la couverture de mots-clés de l'offre. Une liste d'interdits est pourtant mécaniquement vérifiable. | `app/utils/verbatim.py`, `05_Resources/Prompts/generation.md` | Ajouter un check « mots interdits » sur la lettre, ou assumer la relecture à la main ? |
 | Dette | **Les prompts du vault sont à la merci du formateur** | Le plugin Obsidian Linter (`lintOnFileChange: true`) a réécrit les quatre prompts quelques minutes après leur export : listes ordonnées renumérotées (`2.`/`3.` → `1.`), indentations converties. Mitigé par `foldersToIgnore` + les empreintes du journal, **pas supprimé** : toute autre réécriture du vault reste possible. | `.obsidian/plugins/obsidian-linter/data.json`, `prompt_version` dans `runs.jsonl` | Vérifier l'empreinte après chaque déplacement de fichier dans le vault. |
-| Dette | **Contrat de sortie entreprise jamais exercé** | Le prompt `company` exige un bloc frontmatter à quatre clés, et `_split_company_report` sait le lire, le valider et le refuser. Aucun run réel ne l'a encore produit : on ne sait pas si le modèle tient le contrat. | `app/services/obsidian_writer.py`, [test-protocol.md](./test-protocol.md) | À observer au premier run du lot. |
+| D10 | Décision non appliquée | **Le rapport entreprise ne sert aucun appel.** Décision du 2026-11-23 : il doit nourrir la lettre et l'outreach. Aujourd'hui il ne part que vers `ObsidianWriter.write()` ; `CoverLetterGenerator` et `OutreachGenerator` ne reçoivent que `(analysis, offer_content)`. | [`app/pipeline.py`](../app/pipeline.py) (`_generate_all`), `app/services/cover_letter.py`, `app/services/outreach_generator.py` | Lot 1 de [proposition-structure.md](./proposition-structure.md). |
+| D11 | Décision non appliquée | **Aucun chemin pour générer contre l'avis du modèle.** La direction du 2026-11-23 veut une génération à la demande depuis le JSON d'analyse ; le code ne génère que si la porte passe, et `AnalysisResult` n'est persisté qu'en Markdown, donc une génération après coup impose de rappeler `OfferAnalyzer`. | `app/pipeline.py` (`_should_generate_letter`), `app/services/obsidian_writer.py` | Lot 1 de [proposition-structure.md](./proposition-structure.md). |
 | Dette | 16 fiches entité sans les champs du modèle | La reprise du 2026-10-21 a donné un frontmatter aux fiches existantes, mais `secteur`, `taille`, `maturite_data` et `score_culture` ne viennent que d'une analyse. Les colonnes du tableau de bord restent vides pour les entreprises déjà analysées. | `02_Companies/*.md` | Les laisser, ou payer un `--refresh` par entreprise ? |
 | Dette | Les versions `.vN.md` ne sont jamais relues | `refresh` écrit `.analyse.vN.md`, `.lettre.vN.md` et `{Entreprise}.vN.md`, mais le pipeline ne lit que le fichier de base, et le lien Obsidian de `.offre.md` pointe sur la fiche entité d'origine. L'historique s'accumule sans être exploité. | `app/services/obsidian_writer.py` | Convention de lecture des versions, ou purge ? |
 | Dette | La lettre est écrasée hors `refresh` | `_write_lettre_md` ne versionne que sur `refresh`. Deux URL distinctes qui produisent le même slug (même entreprise, même intitulé, même jour) écraseraient la lettre. En pratique la dédup par URL l'intercepte avant. | `app/services/obsidian_writer.py` | Versionner inconditionnellement si le fichier existe ? |
-| Dette | Boucle entreprise saturée à chaque run | Les cinq itérations sont consommées et la synthèse finale est forcée sur **tous** les runs observés ; la boucle a coûté 0,066 $ sur un run de 0,087 $. `company.final` pressait contre l'ancien plafond de 8192 jetons. | `app/services/company_analyzer.py` (`MAX_TOOL_ITERATIONS`) | Tailler le prompt, baisser la limite, ou assumer le coût ? Décision à prendre **sur les chiffres du lot**. |
+| Dette | Boucle entreprise saturée à chaque run | Mesuré sur le lot d'octobre : cinq itérations et synthèse forcée **23/23**, 280 recherches Brave, 64 % du temps médian d'un run (75,5 s sur 118,0 s). Le cache entité ramène un run à 38,8 s. La fiche réutilisée garde aussi le titre du poste de la première offre qui l'a produite. | `app/services/company_analyzer.py` (`MAX_TOOL_ITERATIONS`), `app/services/obsidian_writer.py` (`_write_company_md`) | Lot 4 de [proposition-structure.md](./proposition-structure.md) : fiche factuelle et réutilisable. |
+| Dette | **Une page qui n'est pas une offre suit toute la chaîne** | Le modèle la reconnaît (note 1/10) mais rien n'arrête la suite : PDF, recherche entreprise, fiche créée, fichier dans `03_Applications` (94 s, 0,018 $ sur l'article Tekkit). | `app/pipeline.py` | Lot 4 : champ `est_une_offre` ou extraction légère. |
+| Dette | La porte ne s'ouvre presque jamais | Le prompt d'analyse écrit « under 7.1, it is no realistic » ; sur le lot, chance médiane 3,50, maximum 5,80 : **1 lettre pour 25 analyses**. | `05_Resources/Prompts/analysis.md` | Ajustement des prompts en cours (lot 0). |
 | Dette | `ruff format` jamais passé | Le dépôt n'est pas formaté : `ruff format` réécrirait 23 fichiers. `ruff check` est propre, c'est le formatage qui n'a jamais été appliqué. | tout `app/` et `tests/` | Passer le formateur en un commit dédié, **hors** période de mesure (le diff noierait tout le reste). |
 | Dette | Journal non borné | `runs.jsonl` grossit indéfiniment (une ligne par analyse). `jobsetmatch.log` a un `RotatingFileHandler` (5 Mo × 3), pas le journal de run. | `app/utils/run_log.py` | Sans objet à court terme ; à revoir si le volume monte. |
-| Dette | Chemins réels encore non exercés | Deux restent « câblés, jamais exercés » : le fallback fetch serveur (`needs_fetch`) et la signature du plugin. Le couple lettre→outreach n'a jamais été observé en lecture de cache sur une route openrouter, et aucune lettre réelle n'a encore été produite avec le style délégué au document `personnalite`. Étapes : [test-protocol.md](./test-protocol.md). | [`docs/test-protocol.md`](./test-protocol.md) | Dérouler l'étape 3. |
+| Dette | Chemins réels encore peu exercés | Le style délégué au document `personnalite` n'est exercé que sur **une** lettre (contrat tenu). La lecture de cache lettre→outreach sur une route openrouter n'a pas été vérifiée. La survie du plugin signé au redémarrage de Firefox reste à constater. L'offre de plus de 50 000 caractères (cas #9) n'est pas couverte. Étapes : [test-protocol.md](./test-protocol.md). | [`docs/test-protocol.md`](./test-protocol.md) | Au prochain lot. |
+| Dette | Le `.xpi` embarque l'image source de l'icône | `icons/icon-source.jpg` (267 Ko) fait 84 % du paquet signé ; le manifeste ne l'utilise pas. | `plugin/sign.sh` (`--ignore-files`) | L'exclure à la prochaine signature. |
 
 **D9 est tranché — ce n'est plus un drift.** La porte de génération ne
 discrimine pas : la même offre a donné `decision: true` (`chance` 6,5) puis
@@ -34,21 +38,24 @@ franc — mais interdit de lui faire arbitrer la zone limite. Conséquence tenue
 dans le protocole : **choisir les offres du lot loin du seuil**. Détail et
 chiffres : [test-protocol.md](./test-protocol.md).
 
-**Corrigé depuis la passe précédente** : le style de la lettre ne vit plus dans
-le prompt mais dans le document `personnalite` (le prompt renvoie à ses sections
-au lieu d'en recopier une version périmée, et l'exemple de lettre qui employait
-quatre formules interdites par ce même prompt est supprimé) ; le CV et les
-questions d'entretien ne sont plus envoyés au modèle (87 166 → 70 032
-caractères) ; le journal porte `docs_version`. D9 est tranché (voir ci-dessus). Le
-code mort signalé est supprimé (`context.py`, `load_vault_layout`,
-`get_vault_layout`, `_PACKAGE_ROOT`, `VaultPaths.archive`, `safe_slug`, huit
-réexports de `app/llm/`, `offres/`, `python-slugify`). Les dix constats de la
-revue du 2026-10-21 sont traités, dont la double facturation des jetons en cache
-— qui faussait précisément les coûts du lot à venir. D1–D5 et D8 restent résolus.
+**Corrigé ou prouvé depuis la passe précédente** (stamp `34cab2f`) : le lot de
+référence a exercé pour la première fois le fallback fetch serveur, le cache
+entité et une page qui n'est pas une offre ; le contrat de sortie du prompt
+`company` est tenu (les 23 fiches du lot portent les quatre champs du modèle) ;
+le coût n'est plus double-facturé (run médian 0,028 $ contre 0,085 $). Le plugin
+distingue trois échecs d'injection (onglet en veille, page en chargement, page
+protégée) et relance une fois avant de déclarer le service de fond injoignable ;
+il déclare `data_collection_permissions` et a été **signé** en 0.1.2. D1–D5, D8
+et D9 restent résolus ; D10 et D11 sont nouveaux, et ce sont les deux premières
+tâches de la restructuration.
 
-**Docs en place** — les trois fichiers de `docs/` gagnent leur place :
+**Docs en place** — les quatre fichiers de `docs/` gagnent leur place :
 - `architecture.md` (carte) et ce référentiel : **possédés** par `/document`,
-  régénérés en place, stamp `34cab2f`.
+  régénérés en place, stamp `19653a4`.
+- `proposition-structure.md` : **complémentaire**, cycle de vie distinct. C'est
+  un plan arbitré, pas une description du code ; il doit se replier dans
+  `.claude/context/decisions.md` lot par lot, puis disparaître. Seule référence
+  sur la restructuration : ne pas en recopier le contenu ici.
 - `test-protocol.md` (renommé depuis son ancien nom de fichier, `baseline`,
   pour se retrouver par une recherche du même nom) : **adopté comme protocole
   de vérification manuelle**. Désormais aussi régénéré par `/document`, qui y
@@ -178,6 +185,11 @@ commune. Aucun appel réseau, aucun coût.
   échantillonne du bruit autour d'un seuil au lieu de séparer des offres. Elle
   écarte le hors-sujet franc, rien de plus.
 - ⚠ debt D7 : `OutreachResult` importé à part (ligne 24), hors du groupe `app.models` (ligne 19).
+- ⚠ drift D10 : `company_report` n'est passé qu'à `obsidian_writer.write()` ;
+  `_generate_all(analysis, content)` ne le reçoit pas.
+- ⚠ drift D11 : `run()` est le seul chemin vers les générateurs, et seulement
+  derrière la porte ; aucune analyse n'est persistée sous forme relisible par
+  la machine.
 
 ### Services (`app/services/`)
 
@@ -337,17 +349,28 @@ Permissions minimales : `activeTab` (agit au clic, sur l'onglet courant uniqueme
 
 - `extract.js` : nettoie la page (retire nav/footer/scripts), `body.innerText`,
   tronque à **50 000** (= `AnalyzeRequest.content`), `needsFetch` si `< 200` chars.
-- `service_worker.js` : `POST {backendUrl}/analyze` avec `X-Auth-Token`. Default
+- `service_worker.js` : injecte `extract.js` dans l'onglet actif, puis
+  `POST {backendUrl}/analyze` avec `X-Auth-Token`. Default
   `http://127.0.0.1:8000`, timeout 120 s. Token relu **sans mutation**. Propage
-  `refresh` reçu du popup dans le payload.
+  `refresh` reçu du popup dans le payload. Avant l'injection, il refuse un
+  onglet mis en veille par Firefox (`tab.discarded`) ou encore en chargement,
+  avec un message qui dit quoi faire ; un échec d'injection est journalisé avec
+  la cause brute du navigateur (`console.warn`).
 - `popup.js` : config `backendUrl` + `authToken` dans `storage.local`. Token
   **non-ASCII rejeté** à la saisie. Backend **loopback-only** : `isLoopbackUrl`
   rejette à l'enregistrement tout host ≠ `127.0.0.1` (le port reste libre).
   Sur statut `deduplicated`, bouton **« Ré-analyser quand même »** → renvoie
-  `refresh:true` (force le bypass anti-doublon backend).
+  `refresh:true` (force le bypass anti-doublon backend). Si le service de fond
+  ne répond pas (« Receiving end does not exist »), une seule relance à 200 ms
+  avant tout POST, puis un message qui renvoie à `about:debugging`.
 - `sign.sh` : signe l'extension en **unlisted** via `web-ext` (identifiants AMO
   dans `WEB_EXT_API_KEY`/`WEB_EXT_API_SECRET`, lus depuis l'env, jamais en argv).
+  Exclut `sign.sh` du paquet (`--ignore-files`). Le manifeste déclare
+  `data_collection_permissions: {required: ["none"]}` : le contenu de page ne
+  part que vers le backend local. `web-ext lint` : 0 erreur, 0 avertissement en
+  0.1.2, version signée le 2026-11-23.
   ⚠ Chaque signature exige une `version` unique dans `manifest.json`.
+  ⚠ debt : `icons/icon-source.jpg` part encore dans le paquet.
 
 **Gotcha** : la validation loopback est côté UI ; la vraie barrière technique
 reste `host_permissions` du manifeste. Modifier l'un sans l'autre crée une config

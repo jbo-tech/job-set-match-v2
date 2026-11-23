@@ -1,6 +1,6 @@
 ---
-generated_from_commit: 34cab2f
-generated_on: 2026-10-22
+generated_from_commit: 19653a4
+generated_on: 2026-11-23
 ---
 
 # Architecture — Job Set & Match V2
@@ -76,7 +76,7 @@ Pour comprendre le système, lire dans cet ordre :
 | `app/services/prompt_loader.py` | Charge un prompt depuis le fichier du vault déclaré (**source de vérité**), relu quand il change ; `PromptError` si une clé déclarée est absente ou vide ; constante Python pour une clé non déclarée. |
 | `app/utils/` | `dedup` (fenêtre anti-doublon), `paths` (`vault_slug` + `ensure_within`), `token_logger` (coût par opération), `pricing` (coûts dynamiques), `prompt_version` (empreinte auto d'un prompt), **`run_log`** (durée par étape → `runs.jsonl`), **`verbatim`** (check déterministe des contrats de prompt). |
 | `scripts/runs_report.py` | Agrège `runs.jsonl` : issues, latence par étape, coût, dispersion des scores, contrat verbatim, étapes best-effort. |
-| `plugin/` | Extension Firefox MV3 : `extract.js` (contenu page), `service_worker.js` (POST backend, propage `refresh`), `popup` (UI + ré-analyse + config token, backend **loopback-only**). `sign.sh` signe l'extension (canal unlisted AMO). |
+| `plugin/` | Extension Firefox MV3 : `extract.js` (contenu page), `service_worker.js` (injection dans l'onglet, POST backend, propage `refresh`), `popup` (UI + ré-analyse + config token, backend **loopback-only**). `sign.sh` signe l'extension (canal unlisted AMO) ; installée depuis le `.xpi` signé, elle survit au redémarrage de Firefox, ce que ne fait pas un module temporaire. |
 
 ## Comment ça s'imbrique
 
@@ -104,6 +104,7 @@ flowchart TD
     CE -->|oui| SKIP[skip]
 
     CA --> GATE{score gate<br/>_should_generate_letter}
+    CA -.->|rapport entreprise<br/>écrit seulement| W
     SKIP --> GATE
     GATE -->|decision &amp;&amp; seuil| CL[CoverLetterGenerator]
     CL --> OG[OutreachGenerator<br/>séquentiel, lit le cache écrit par CL]
@@ -131,6 +132,12 @@ Points clés du flux :
   `--refresh` / `refresh=true` bypasse les deux.
 - **Score gate** : la lettre et l'outreach ne sont générés que si
   `decision == true` (et `chanceRating >= score_threshold` si seuil > 0).
+  Aucun autre chemin ne produit les documents : après un NO-GO, il faut
+  relancer toute l'analyse.
+- **Le rapport entreprise ne nourrit aucun appel** : il part seulement vers
+  `ObsidianWriter`. L'analyse d'offre tourne avant lui, et les générateurs ne
+  reçoivent que l'analyse et le texte de l'offre. C'est l'étape la plus longue
+  du run (64 % du temps médian sur le lot d'octobre).
 - **Provider résolu par modèle** : chaque service reçoit un client LLM créé
   d'après le préfixe du `model_id` (voir `factory.py`). Un même provider peut
   servir plusieurs services ; un champ modèle vide retombe sur `default`.
@@ -190,6 +197,12 @@ Points clés du flux :
 - **Distribuer le plugin durablement** → `plugin/sign.sh` (signature unlisted AMO,
   identifiants via `WEB_EXT_API_KEY`/`WEB_EXT_API_SECRET`). Choix « voie A » :
   garder le plugin custom (privilèges minimaux) plutôt qu'Automa. Voir README §Plugin.
+  Chaque signature exige une nouvelle `version` dans `manifest.json`.
+- **Faire évoluer la structure** → `docs/proposition-structure.md` : direction
+  arbitrée le 2026-11-23 (dossier de candidature, génération à la demande,
+  suivi dans Obsidian Bases), avec l'ordre des lots. Le lot 1 touche
+  `pipeline.py`, `obsidian_writer.py`, les deux générateurs, `main.py` et le
+  popup.
 - **Setup / Playwright** → `install.sh` (idempotent) : si le build Chromium de
   Playwright manque (OS récent), bascule sur un Chromium système et écrit
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` dans `.env` (lu par `content_fetcher`).
