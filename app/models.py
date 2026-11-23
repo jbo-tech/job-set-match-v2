@@ -228,3 +228,24 @@ class AnalyzeResponse(BaseModel):
     vault_path: str | None = None
     slug: str | None = None
     error: str | None = None
+
+
+class GenerateRequest(BaseModel):
+    """Demande de génération des documents pour une offre déjà analysée."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str = Field(..., min_length=1, description="Slug de l'offre analysée")
+
+
+class GenerateResponse(BaseModel):
+    """Réponse de `POST /generate` (contrat consommé par le plugin Firefox)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(..., description="success | error")
+    letter_generated: bool = False
+    outreach_generated: bool = False
+    vault_path: str | None = None
+    cost_usd: float | None = None
+    error: str | None = None

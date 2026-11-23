@@ -159,7 +159,20 @@ def _print_human_outcome(ok: list[dict]) -> None:
         print(f"  decision={str(decision):<5} → {detail}")
 
 
-def report(runs: list[dict]) -> None:
+def _print_generate_section(generate_runs: list[dict]) -> None:
+    """Générations à la demande : comptées à part, hors des agrégats d'analyse."""
+    success = sum(1 for r in generate_runs if r.get("status") == "success")
+    costs = [r["run_cost_usd"] for r in generate_runs if r.get("run_cost_usd") is not None]
+    print("\n--- Générations à la demande (hors agrégats d'analyse)")
+    print(f"  runs {len(generate_runs)}   succès {success}   coût total {sum(costs):.4f}")
+
+
+def report(all_runs: list[dict]) -> None:
+    # Une ligne sans `action` (journal antérieur) est une analyse. Les lignes
+    # `generate` ne portent ni scores ni étapes d'analyse : les agréger
+    # fausserait dispersion, verbatim, porte et latences.
+    generate_runs = [r for r in all_runs if r.get("action") == "generate"]
+    runs = [r for r in all_runs if r.get("action") != "generate"]
     lots = sorted({r["lot"] for r in runs if r.get("lot")})
     if lots:
         print(f"\n=== Lot : {', '.join(lots)}")
@@ -190,6 +203,9 @@ def report(runs: list[dict]) -> None:
                 f"  cas {str(r.get('case')):<8} {r.get('status', '?'):<12} "
                 f"durée {total_str:>8}   coût {cost_str}"
             )
+
+    if generate_runs:
+        _print_generate_section(generate_runs)
 
     ok = [r for r in regular if r.get("status") == "success"]
     if not ok:

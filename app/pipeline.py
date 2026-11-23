@@ -16,13 +16,13 @@ import logging
 
 from app.config import AppConfig, Settings, get_app_config, resolve_api_keys
 from app.llm import create_llm_client
-from app.models import AnalysisResult, AnalyzeRequest, AnalyzeResponse
+from app.models import AnalysisResult, AnalyzeRequest, AnalyzeResponse, GenerateResponse
 from app.services.company_analyzer import CompanyAnalyzer
 from app.services.content_fetcher import ContentFetcher
 from app.services.cover_letter import CoverLetterGenerator
 from app.services.document_loader import DocumentLoader
 from app.models import OutreachResult
-from app.services.obsidian_writer import ObsidianWriter
+from app.services.obsidian_writer import MissingAnalysisError, ObsidianWriter
 from app.services.offer_analyzer import AnalysisError, OfferAnalyzer
 from app.services.outreach_generator import OutreachGenerator
 from app.services.prompt_loader import PromptLoader
@@ -127,6 +127,7 @@ class Pipeline:
             refresh = request.refresh
             logger.info("Analyse démarrée : %s (refresh=%s)", url_str, refresh)
             recorder.set(
+                action="analyze",
                 refresh=refresh,
                 prompt_version=self.analysis_prompt_version,
                 generation_prompt_version=self.generation_prompt_version,
@@ -206,6 +207,8 @@ class Pipeline:
                         analysis, content, company_context
                     )
                 recorder.set(**generation_errors)
+            if should_generate_letter:
+                recorder.set(generation_reason="model_gate")
             recorder.set(
                 letter_generated=cover_letter is not None,
                 outreach_generated=outreach is not None,
@@ -264,6 +267,80 @@ class Pipeline:
         finally:
             # Un run non mesuré est un run perdu : on écrit la ligne quelle que
             # soit l'issue, y compris en erreur (le taux d'échec est une mesure).
+            recorder.write()
+
+    async def generate(self, slug: str) -> GenerateResponse:
+        """Génère lettre et outreach depuis le JSON d'analyse persisté.
+
+        Sur demande humaine, quelle que soit la décision du modèle : ni
+        `OfferAnalyzer` ni `CompanyAnalyzer` ne sont rappelés, et les notes de
+        l'analyse ne sont pas recalculées. La lettre est écrite en version si
+        une lettre existe déjà (voir `ObsidianWriter.write_documents`).
+        """
+        recorder = RunRecorder("")
+        recorder.set(action="generate", generation_reason="human_request", slug=slug)
+        try:
+            self._refresh_prompts()
+            cost_before = get_stats().cost_usd
+            recorder.set(
+                prompt_version=self.analysis_prompt_version,
+                generation_prompt_version=self.generation_prompt_version,
+                docs_version=self.doc_loader.fingerprint(),
+            )
+
+            persisted = self.obsidian_writer.read_analysis(slug)
+            analysis = persisted.analysis
+            recorder.set(
+                url=persisted.url,
+                company_name=analysis.jobSummary.jobCompany,
+                position=analysis.jobSummary.jobTitle,
+            )
+            company_context = self.obsidian_writer.read_company_report(
+                analysis.jobSummary.jobCompany
+            )
+            recorder.set(company_context_chars=len(company_context or ""))
+
+            with recorder.stage("generation"):
+                cover_letter, outreach, generation_errors = await self._generate_all(
+                    analysis, persisted.offer_content, company_context
+                )
+            recorder.set(
+                letter_generated=cover_letter is not None,
+                outreach_generated=outreach is not None,
+                **generation_errors,
+            )
+
+            with recorder.stage("vault_write"):
+                vault_path = self.obsidian_writer.write_documents(
+                    slug, analysis, cover_letter, outreach, persisted.analyzed_at
+                )
+
+            run_cost = round(get_stats().cost_usd - cost_before, 6)
+            recorder.set(run_cost_usd=run_cost)
+            if vault_path is None:
+                message = "Aucun document généré : " + (
+                    "; ".join(generation_errors.values()) or "réponses vides"
+                )
+                recorder.set(status="error", error=message)
+                return GenerateResponse(status="error", cost_usd=run_cost, error=message)
+
+            recorder.set(status="success", vault_path=str(vault_path))
+            return GenerateResponse(
+                status="success",
+                letter_generated=cover_letter is not None,
+                outreach_generated=outreach is not None,
+                vault_path=str(vault_path),
+                cost_usd=run_cost,
+            )
+        except (MissingAnalysisError, ValueError) as e:
+            logger.warning("Génération impossible pour « %s » : %s", slug, e)
+            recorder.set(status="error", error=str(e))
+            return GenerateResponse(status="error", error=str(e))
+        except Exception as e:  # pragma: no cover - filet de sécurité
+            logger.exception("Erreur inattendue à la génération")
+            recorder.set(status="error", error=f"{type(e).__name__}: {e}")
+            return GenerateResponse(status="error", error=f"{type(e).__name__}: {e}")
+        finally:
             recorder.write()
 
     # ------------------------------------------------------------------ étapes

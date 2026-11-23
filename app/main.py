@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_app_config, get_settings
 from app.middleware.auth import AuthMiddleware
-from app.models import AnalyzeRequest, AnalyzeResponse
+from app.models import AnalyzeRequest, AnalyzeResponse, GenerateRequest, GenerateResponse
 from app.pipeline import Pipeline
 from app.utils.dedup import UrlDeduplicator
 from app.utils.token_logger import get_stats
@@ -115,6 +115,15 @@ async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
         return await _pipeline.run(request)
 
 
+@app.post("/generate", response_model=GenerateResponse)
+async def generate(request: GenerateRequest) -> GenerateResponse:
+    """Génère lettre et outreach d'une offre déjà analysée (sans rappeler l'analyse)."""
+    if _semaphore is None or _pipeline is None:
+        raise RuntimeError("App non initialisée")
+    async with _semaphore:
+        return await _pipeline.generate(request.slug)
+
+
 # --- Mode CLI ---------------------------------------------------------------
 
 
@@ -194,8 +203,27 @@ async def _cli_main(
         await pipeline.content_fetcher.close()
 
 
+async def _cli_generate(slug: str) -> None:
+    """Mode CLI `generate` : lettre et outreach depuis l'analyse persistée.
+
+    Usage :
+        uv run python -m app.main generate "<slug>"
+
+    Code de sortie 0 si les documents sont écrits, 1 sinon.
+    """
+    pipeline = Pipeline(get_settings(), get_app_config())
+    try:
+        response = await pipeline.generate(slug)
+        print(response.model_dump_json(indent=2))
+    finally:
+        await pipeline.content_fetcher.close()
+    if response.status != "success":
+        sys.exit(1)
+
+
 _USAGE = (
     "Usage : python -m app.main --serve [--reload]\n"
+    '        python -m app.main generate "<slug>"\n'
     "        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]"
 )
 
@@ -211,8 +239,16 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
 
     Usage :
         python -m app.main --serve [--reload]
+        python -m app.main generate "<slug>"
         python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]
     """
+    if raw_args and raw_args[0] == "generate":
+        # Sous-commande : un seul argument, le slug, et aucune option.
+        if len(raw_args) != 2 or raw_args[1].startswith("-"):
+            _usage_error('generate attend exactement un slug, sans option')
+        asyncio.run(_cli_generate(raw_args[1]))
+        return
+
     serve_flag = False
     reload_flag = False
     refresh_flag = False

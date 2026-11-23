@@ -225,3 +225,23 @@ def test_sans_docs_version_la_ligne_est_absente(capsys):
     runs_report.report([_run(prompt_version="aaa")])
 
     assert "docs_version" not in capsys.readouterr().out
+
+
+def test_les_lignes_generate_n_entrent_pas_dans_les_agregats(capsys):
+    analyses = [_run(), _run(action="analyze"), _run(run_cost_usd=0.2)]
+    generations = [
+        {"action": "generate", "status": "success", "run_cost_usd": 0.03},
+        {"action": "generate", "status": "error"},
+    ]
+
+    runs_report.report(analyses)
+    baseline = capsys.readouterr().out
+    runs_report.report(analyses + generations)
+    mixed = capsys.readouterr().out
+
+    assert "Générations à la demande" not in baseline
+    assert "runs 2   succès 1   coût total 0.0300" in mixed
+    # Les agrégats d'analyse (scores, coûts, porte) sont ceux des seules analyses.
+    assert "decision=True    3/3" in mixed
+    assert "n=3" in mixed
+    assert "n=5" not in mixed

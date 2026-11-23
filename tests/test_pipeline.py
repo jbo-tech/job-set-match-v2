@@ -493,3 +493,124 @@ async def test_no_company_report_records_zero_context(pipeline, tmp_path):
     assert pipeline.cover_letter_generator.generate.await_args.args[2] is None
     (record,) = _run_records(tmp_path)
     assert record["company_context_chars"] == 0
+
+
+# --- generate : documents à la demande, sans réanalyse -----------------------
+
+
+async def _analyse_gate_closed(pipeline):
+    """Analyse dont la porte est fermée : le run écrit l'analyse, pas de lettre."""
+    response = await pipeline.run(_make_request())
+    assert response.status == "success"
+    assert not list(pipeline.obsidian_writer.apps_dir.glob("*.lettre*.md"))
+    return response.slug
+
+
+def _arm_generators(pipeline):
+    pipeline.cover_letter_generator.generate = AsyncMock(return_value="Lettre")
+    pipeline.outreach_generator.generate = AsyncMock(return_value=OutreachResult())
+
+
+async def test_generate_ecrit_la_lettre_porte_fermee_sans_rappeler_l_analyse(
+    pipeline, tmp_path
+):
+    slug = await _analyse_gate_closed(pipeline)
+    apps = pipeline.obsidian_writer.apps_dir
+    json_before = (apps / f"{slug}.analyse.json").read_text(encoding="utf-8")
+    analyse_md_before = (apps / f"{slug}.analyse.md").read_text(encoding="utf-8")
+    pipeline.offer_analyzer.analyze.reset_mock()
+    pipeline.company_analyzer.analyze.reset_mock()
+    _arm_generators(pipeline)
+
+    response = await pipeline.generate(slug)
+
+    assert response.status == "success"
+    assert response.letter_generated and response.outreach_generated
+    assert (apps / f"{slug}.lettre.md").exists()
+    assert response.vault_path == str(apps / f"{slug}.lettre.md")
+    pipeline.offer_analyzer.analyze.assert_not_called()
+    pipeline.company_analyzer.analyze.assert_not_called()
+    assert (apps / f"{slug}.analyse.json").read_text(encoding="utf-8") == json_before
+    assert (apps / f"{slug}.analyse.md").read_text(encoding="utf-8") == analyse_md_before
+    run_line, generate_line = _run_records(tmp_path)
+    assert run_line["action"] == "analyze"
+    assert "generation_reason" not in run_line
+    assert generate_line["action"] == "generate"
+    assert generate_line["generation_reason"] == "human_request"
+    assert generate_line["slug"] == slug
+    assert generate_line["status"] == "success"
+    assert generate_line["letter_generated"] is True
+    assert generate_line["docs_version"] == run_line["docs_version"]
+    assert "scores" not in generate_line
+
+
+async def test_generate_recoit_la_fiche_entreprise_du_vault(pipeline, tmp_path):
+    slug = await _analyse_gate_closed(pipeline)
+    _arm_generators(pipeline)
+    companies = pipeline.obsidian_writer.companies_dir
+    companies.mkdir(parents=True, exist_ok=True)
+    (companies / "Acme Corp.md").write_text("# Fiche vault", encoding="utf-8")
+
+    await pipeline.generate(slug)
+
+    assert pipeline.cover_letter_generator.generate.await_args.args[2] == "# Fiche vault"
+    assert _run_records(tmp_path)[-1]["company_context_chars"] == len("# Fiche vault")
+
+
+async def test_generate_ne_remplace_pas_une_lettre_existante(pipeline):
+    slug = await _analyse_gate_closed(pipeline)
+    apps = pipeline.obsidian_writer.apps_dir
+    existing = apps / f"{slug}.lettre.md"
+    existing.write_text("---\nlettre_status: sent\n---\nmain", encoding="utf-8")
+    _arm_generators(pipeline)
+
+    response = await pipeline.generate(slug)
+
+    assert existing.read_text(encoding="utf-8") == "---\nlettre_status: sent\n---\nmain"
+    assert (apps / f"{slug}.lettre.v2.md").exists()
+    assert response.vault_path == str(apps / f"{slug}.lettre.v2.md")
+
+
+async def test_generate_sans_json_demande_une_reanalyse_sans_appel_llm(pipeline, tmp_path):
+    _arm_generators(pipeline)
+
+    response = await pipeline.generate("Inconnu - Poste - 2026-01-01")
+
+    assert response.status == "error"
+    assert "--refresh" in response.error
+    pipeline.cover_letter_generator.generate.assert_not_called()
+    pipeline.outreach_generator.generate.assert_not_called()
+    pipeline.offer_analyzer.analyze.assert_not_called()
+    (record,) = _run_records(tmp_path)
+    assert record["status"] == "error" and record["action"] == "generate"
+
+
+async def test_generate_refuse_un_slug_hors_du_dossier(pipeline, tmp_path):
+    _arm_generators(pipeline)
+
+    response = await pipeline.generate("../x")
+
+    assert response.status == "error"
+    pipeline.cover_letter_generator.generate.assert_not_called()
+    assert not list(tmp_path.rglob("x.lettre*"))
+
+
+async def test_generate_sans_aucun_document_est_une_erreur(pipeline, tmp_path):
+    slug = await _analyse_gate_closed(pipeline)
+    pipeline.cover_letter_generator.generate = AsyncMock(side_effect=RuntimeError("boom"))
+    pipeline.outreach_generator.generate = AsyncMock(side_effect=RuntimeError("boom"))
+
+    response = await pipeline.generate(slug)
+
+    assert response.status == "error"
+    assert "boom" in response.error
+    assert not list(pipeline.obsidian_writer.apps_dir.glob("*.lettre*.md"))
+    assert _run_records(tmp_path)[-1]["status"] == "error"
+
+
+async def test_run_porte_ouverte_consigne_model_gate(pipeline, tmp_path):
+    await _run_with_generation(pipeline)
+
+    (record,) = _run_records(tmp_path)
+    assert record["action"] == "analyze"
+    assert record["generation_reason"] == "model_gate"

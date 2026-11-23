@@ -284,7 +284,7 @@ class ObsidianWriter:
         outreach: OutreachResult | None,
         offer_date: date,
         refresh: bool = False,
-    ) -> None:
+    ) -> Path:
         target = self.apps_dir / f"{slug}.lettre.md"
         # `lettre_status` et `sent_at` sont tenus à la main : sur un refresh,
         # la lettre existante reste intacte et le nouveau brouillon est versionné.
@@ -310,6 +310,29 @@ class ObsidianWriter:
             body += _render_outreach(outreach)
 
         self._write_md(target, frontmatter, body)
+        return target
+
+    def write_documents(
+        self,
+        slug: str,
+        result: AnalysisResult,
+        cover_letter: str | None,
+        outreach: OutreachResult | None,
+        offer_date: date,
+    ) -> Path | None:
+        """Écrit lettre et outreach d'une offre déjà analysée, sans toucher au reste.
+
+        Chemin non destructif : une `.lettre.md` existante peut porter un
+        `lettre_status` ou un `sent_at` tenus à la main, le nouveau brouillon
+        est donc toujours versionné (`.lettre.v2.md`…). Retourne le fichier
+        écrit, None si rien n'était à écrire.
+        """
+        if not (cover_letter or outreach):
+            return None
+        ensure_within(self.apps_dir / slug, self.apps_dir)
+        return self._write_lettre_md(
+            slug, result, cover_letter, outreach, offer_date, refresh=True
+        )
 
     def _write_company_md(
         self,

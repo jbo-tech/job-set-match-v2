@@ -16,6 +16,7 @@ uv run uvicorn app.main:app --reload --port 8010  # echappatoire : port force, c
 ./install.sh                                 # setup complet (idempotent)
 uv run pytest                                # tests (315 tests)
 uv run python -m app.main <URL> [fichier] [--refresh] [--temperature 0.5]  # mode CLI
+uv run python -m app.main generate "<slug>"  # lettre + outreach depuis l'analyse persistée (sans réanalyse)
 uv run python scripts/runs_report.py         # agrège runs.jsonl (latence, coût, verbatim)
 uv run playwright install chromium           # setup Playwright (si bundle dispo ; sinon fallback chromium système)
 ./plugin/sign.sh                             # signe l'extension (unlisted AMO ; WEB_EXT_API_KEY/SECRET requis)
@@ -25,6 +26,7 @@ uv run playwright install chromium           # setup Playwright (si bundle dispo
 - `GET /health` — sante (sans auth)
 - `GET /stats` — statistiques tokens/couts session (avec auth)
 - `POST /analyze` — analyse d'offre (avec auth)
+- `POST /generate` — lettre + outreach d'une offre déjà analysée, body `{"slug": ...}` (avec auth)
 
 ## Securite
 - Auth : header `X-Auth-Token` verifie via `hmac.compare_digest`

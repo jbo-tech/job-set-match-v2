@@ -5,8 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from starlette.testclient import TestClient
 
 from app import main as app_main
+from app.models import GenerateResponse
 
 
 def test_serve_calls_uvicorn_run_with_config_host_port(monkeypatch, app_config):
@@ -216,3 +218,120 @@ def test_invalid_cli_arguments_exit_with_usage(monkeypatch, capsys, args, expect
     assert "Usage" in err
     cli_main.assert_not_called()
     run_mock.assert_not_called()
+
+
+# --- generate : CLI et endpoint ----------------------------------------------
+
+
+def test_generate_dispatches_to_cli_generate(monkeypatch):
+    received = []
+
+    async def fake_cli_generate(slug):
+        received.append(slug)
+
+    monkeypatch.setattr(app_main, "_cli_generate", fake_cli_generate)
+
+    app_main._parse_and_dispatch(["generate", "Acme - Data - 2026-01-01"])
+
+    assert received == ["Acme - Data - 2026-01-01"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["generate"],
+        ["generate", "a", "b"],
+        ["generate", "slug", "--refresh"],
+        ["generate", "--refresh"],
+    ],
+)
+def test_generate_with_missing_slug_or_extra_args_is_usage_error(args, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        app_main._parse_and_dispatch(args)
+
+    assert exc_info.value.code == 1
+    assert "generate" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status,code", [("success", None), ("error", 1)])
+def test_cli_generate_exit_code_follows_status(
+    monkeypatch, capsys, app_config, status, code
+):
+    fake_pipeline = MagicMock()
+    fake_pipeline.generate = AsyncMock(return_value=GenerateResponse(status=status))
+    fake_pipeline.content_fetcher.close = AsyncMock()
+    monkeypatch.setattr(app_main, "get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(app_main, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(app_main, "Pipeline", lambda *a, **k: fake_pipeline)
+
+    if code is None:
+        asyncio.run(app_main._cli_generate("slug"))
+    else:
+        with pytest.raises(SystemExit) as exc_info:
+            asyncio.run(app_main._cli_generate("slug"))
+        assert exc_info.value.code == code
+
+    fake_pipeline.generate.assert_awaited_once_with("slug")
+    assert f'"status": "{status}"' in capsys.readouterr().out
+
+
+@pytest.fixture
+def api_client(monkeypatch):
+    """Client HTTP sur l'app réelle (sans lifespan), pipeline et token factices."""
+    fake_pipeline = MagicMock()
+    fake_pipeline.generate = AsyncMock(
+        return_value=GenerateResponse(status="success", letter_generated=True)
+    )
+    monkeypatch.setattr(app_main, "_pipeline", fake_pipeline)
+    monkeypatch.setattr(app_main, "_semaphore", asyncio.Semaphore(1))
+    monkeypatch.setattr(
+        "app.middleware.auth.get_settings", lambda: SimpleNamespace(auth_token="secret")
+    )
+    return TestClient(app_main.app), fake_pipeline
+
+
+def test_generate_endpoint_requires_token(api_client):
+    client, pipeline = api_client
+
+    response = client.post("/generate", json={"slug": "x"})
+
+    assert response.status_code == 401
+    pipeline.generate.assert_not_called()
+
+
+def test_generate_endpoint_rejects_unknown_body_key(api_client):
+    client, _ = api_client
+
+    response = client.post(
+        "/generate",
+        json={"slug": "x", "force": True},
+        headers={"X-Auth-Token": "secret"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_generate_endpoint_success(api_client):
+    client, pipeline = api_client
+
+    response = client.post(
+        "/generate",
+        json={"slug": "Acme - Data - 2026-01-01"},
+        headers={"X-Auth-Token": "secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["letter_generated"] is True
+    pipeline.generate.assert_awaited_once_with("Acme - Data - 2026-01-01")
+
+
+def test_generate_endpoint_returns_200_on_error_status(api_client):
+    client, pipeline = api_client
+    pipeline.generate.return_value = GenerateResponse(status="error", error="x")
+
+    response = client.post(
+        "/generate", json={"slug": "s"}, headers={"X-Auth-Token": "secret"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "error"
