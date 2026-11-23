@@ -181,6 +181,13 @@ class Pipeline:
                     **company_stats,
                 )
 
+            # Fiche fraîche ou déjà au vault : les générateurs la reçoivent dans les deux cas.
+            # `company_report` reste inchangé pour l'écriture (une fiche en cache n'est pas réécrite).
+            company_context = company_report or self.obsidian_writer.read_company_report(
+                company_name
+            )
+            recorder.set(company_context_chars=len(company_context or ""))
+
             should_generate_letter = _should_generate_letter(
                 analysis, self.app_config.server.score_threshold
             )
@@ -196,7 +203,7 @@ class Pipeline:
             if should_generate_letter:
                 with recorder.stage("generation"):
                     cover_letter, outreach, generation_errors = await self._generate_all(
-                        analysis, content
+                        analysis, content, company_context
                     )
                 recorder.set(**generation_errors)
             recorder.set(
@@ -340,7 +347,10 @@ class Pipeline:
             }
 
     async def _generate_all(
-        self, analysis: AnalysisResult, offer_content: str
+        self,
+        analysis: AnalysisResult,
+        offer_content: str,
+        company_report: str | None = None,
     ) -> tuple[str | None, OutreachResult | None, dict[str, str]]:
         """Génère lettre puis outreach, l'une après l'autre (best-effort).
 
@@ -355,8 +365,12 @@ class Pipeline:
         (`letter_error`, `outreach_error`) : une clé n'est présente que si
         l'étape a échoué.
         """
-        cover_letter, letter_error = await self._generate_cover_letter(analysis, offer_content)
-        outreach, outreach_error = await self._generate_outreach(analysis, offer_content)
+        cover_letter, letter_error = await self._generate_cover_letter(
+            analysis, offer_content, company_report
+        )
+        outreach, outreach_error = await self._generate_outreach(
+            analysis, offer_content, company_report
+        )
 
         errors: dict[str, str] = {}
         if letter_error:
@@ -366,27 +380,39 @@ class Pipeline:
         return cover_letter, outreach, errors
 
     async def _generate_cover_letter(
-        self, analysis: AnalysisResult, offer_content: str
+        self,
+        analysis: AnalysisResult,
+        offer_content: str,
+        company_report: str | None = None,
     ) -> tuple[str | None, str | None]:
         """Génère la lettre de motivation (best-effort).
 
         Retourne (lettre, cause de l'échec) : la cause est None si tout va bien.
         """
         try:
-            return await self.cover_letter_generator.generate(analysis, offer_content), None
+            letter = await self.cover_letter_generator.generate(
+                analysis, offer_content, company_report
+            )
+            return letter, None
         except Exception as e:
             logger.warning("CoverLetterGenerator échec : %s", e)
             return None, _error_cause(e)
 
     async def _generate_outreach(
-        self, analysis: AnalysisResult, offer_content: str
+        self,
+        analysis: AnalysisResult,
+        offer_content: str,
+        company_report: str | None = None,
     ) -> tuple[OutreachResult | None, str | None]:
         """Génère les artefacts d'approche (best-effort).
 
         Retourne (outreach, cause de l'échec) : la cause est None si tout va bien.
         """
         try:
-            return await self.outreach_generator.generate(analysis, offer_content), None
+            outreach = await self.outreach_generator.generate(
+                analysis, offer_content, company_report
+            )
+            return outreach, None
         except Exception as e:
             logger.warning("OutreachGenerator échec : %s", e)
             return None, _error_cause(e)

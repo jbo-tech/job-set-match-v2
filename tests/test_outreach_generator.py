@@ -259,3 +259,30 @@ async def test_error_log_is_centered_on_error_position(caplog):
 
     assert "position" in caplog.text
     assert "[1 2]" in caplog.text
+
+
+async def test_generate_adds_company_section_before_instructions():
+    c = _client()
+    c.complete.return_value = _text_response(_VALID_JSON)
+
+    gen = OutreachGenerator(c, _doc_loader(), prompt="PROMPT_TEST")
+    await gen.generate(_analysis(), "Offre", company_report="Fiche Acme : secteur data")
+
+    content = c.complete.call_args.kwargs["messages"][0]["content"]
+    assert "## Fiche entreprise\n\nFiche Acme : secteur data\n\n" in content
+    assert content.index("```json") < content.index("## Fiche entreprise")
+    assert content.index("## Fiche entreprise") < content.index("## Instructions")
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+async def test_generate_without_company_report_keeps_message_unchanged(empty):
+    c = _client()
+    c.complete.return_value = _text_response(_VALID_JSON)
+    gen = OutreachGenerator(c, _doc_loader(), prompt="PROMPT_TEST")
+
+    await gen.generate(_analysis(), "Offre")
+    reference = c.complete.call_args.kwargs["messages"][0]["content"]
+    await gen.generate(_analysis(), "Offre", company_report=empty)
+
+    assert c.complete.call_args.kwargs["messages"][0]["content"] == reference
+    assert "Fiche entreprise" not in reference

@@ -45,7 +45,7 @@ class OutreachGenerator:
         self.max_tokens = max_tokens
         self.temperature = temperature
 
-    async def generate(self, analysis: AnalysisResult, offer_content: str) -> OutreachResult:
+    async def generate(self, analysis: AnalysisResult, offer_content: str, company_report: str | None = None) -> OutreachResult:
         """Produit les artefacts d'approche."""
         analysis_json = json.dumps(
             analysis.model_dump(mode="json"),
@@ -53,10 +53,14 @@ class OutreachGenerator:
             indent=2,
         )
 
+        # La fiche va dans le message user : le préfixe système est partagé et mis en cache.
+        company_section = f"## Fiche entreprise\n\n{company_report}\n\n" if company_report else ""
+
         user_message = (
             f"## Offre d'emploi\n\n{offer_content}\n\n"
             f"## Analyse structurée de l'offre\n\n"
             f"```json\n{analysis_json}\n```\n\n"
+            f"{company_section}"
             f"## Instructions\n\n{self.prompt}"
         )
 

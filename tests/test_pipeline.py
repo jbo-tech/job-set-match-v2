@@ -448,3 +448,48 @@ async def test_response_carries_slug_on_success_and_deduplicated(pipeline):
     assert first.slug and first.slug.startswith("Acme Corp - Data Engineer - ")
     assert second.status == "deduplicated"
     assert second.slug == first.slug
+
+
+async def _run_with_generation(pipeline):
+    pipeline.offer_analyzer.analyze = AsyncMock(return_value=_make_analysis(decision=True))
+    pipeline.cover_letter_generator.generate = AsyncMock(return_value="Lettre")
+    pipeline.outreach_generator.generate = AsyncMock(return_value=OutreachResult())
+    return await pipeline.run(_make_request())
+
+
+async def test_fresh_company_report_reaches_both_generators(pipeline, tmp_path):
+    await _run_with_generation(pipeline)
+
+    pipeline.cover_letter_generator.generate.assert_awaited_once()
+    pipeline.outreach_generator.generate.assert_awaited_once()
+    assert pipeline.cover_letter_generator.generate.await_args.args[2] == "# Rapport Acme"
+    assert pipeline.outreach_generator.generate.await_args.args[2] == "# Rapport Acme"
+    (record,) = _run_records(tmp_path)
+    assert record["company_context_chars"] == len("# Rapport Acme")
+
+
+async def test_vault_company_report_reaches_generators_without_rewrite(pipeline, tmp_path):
+    companies = pipeline.obsidian_writer.companies_dir
+    companies.mkdir(parents=True)
+    fiche = companies / "Acme Corp.md"
+    fiche.write_text("# Acme Corp existant")
+
+    await _run_with_generation(pipeline)
+
+    pipeline.company_analyzer.analyze.assert_not_called()
+    assert pipeline.cover_letter_generator.generate.await_args.args[2] == "# Acme Corp existant"
+    assert pipeline.outreach_generator.generate.await_args.args[2] == "# Acme Corp existant"
+    assert fiche.read_text() == "# Acme Corp existant"
+    assert not (companies / "Acme Corp.v2.md").exists()
+    (record,) = _run_records(tmp_path)
+    assert record["company_context_chars"] > 0
+
+
+async def test_no_company_report_records_zero_context(pipeline, tmp_path):
+    pipeline.company_analyzer.analyze = AsyncMock(return_value=(None, {}))
+
+    await _run_with_generation(pipeline)
+
+    assert pipeline.cover_letter_generator.generate.await_args.args[2] is None
+    (record,) = _run_records(tmp_path)
+    assert record["company_context_chars"] == 0
