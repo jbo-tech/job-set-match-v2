@@ -1,137 +1,812 @@
 ---
 created: 2026-11-22
-status: proposition, non arbitrée
+status: proposition arbitrée le 2026-11-23, à replier dans decisions.md
+modified: 2026-11-23
 ---
 
-# Proposition de structure — du pipeline au dossier de candidature
+# Du pipeline d'analyse au dossier de candidature piloté depuis Obsidian
 
-> Note de passation. Elle décrit comment le projet aurait dû être structuré,
-> puis l'ordre dans lequel y aller depuis le code actuel. Rien ici n'est
-> décidé : une fois arbitrée, la note se replie dans
-> `.claude/context/decisions.md` et ce fichier disparaît.
+> Proposition d'évolution du projet. Elle fusionne deux propositions
+> contradictoires du 2026-11-22 et porte les arbitrages du 2026-11-23 sur le
+> rôle du contexte entreprise, le parcours en un clic, la structure des
+> dossiers, les documents générés et le suivi dans Obsidian Bases. C'est le seul
+> document de référence sur le sujet ; une fois la mise en œuvre lancée, ses
+> décisions se replient dans `.claude/context/decisions.md`.
+>
+> Tant que la version d'Obsidian n'a pas fait l'objet du test prévu à la fin de
+> cette note, la compatibilité Bases est validée par la documentation officielle,
+> pas par un test local.
 
-## Le défaut de structure
+## 1. Objectif
 
-Le système est construit autour d'un **run** : une URL entre, tout sort d'un
-coup (analyse, fiche entreprise, lettre, outreach), et c'est la note du modèle
-qui décide si la lettre existe (`app/pipeline.py:182`, seuil
-`server.score_threshold`).
+Simplifier la recherche d'emploi sur tout le cycle de vie :
 
-Une recherche d'emploi est un **processus à états, par candidature**, où la
-décision appartient à la personne : capter, analyser, décider, produire,
-envoyer, relancer, conclure. Trois conséquences mesurées sur le lot d'octobre
-(`docs/test-protocol.md`) :
+```text
+capture Firefox → analyse contextuelle → décision humaine
+→ préparation → envoi → relances → entretiens → clôture
+```
 
-- la porte s'ouvre 1 fois sur 25, et la décision humaine diverge du modèle sur
-  6 offres : postuler contre l'avis de l'analyse n'a aucun chemin simple ;
-- l'analyse entreprise coûte 64 % du temps de chaque run alors que 24 offres
-  sur 25 sont refusées : elle sert la lettre et l'entretien, pas le tri ;
-- le suivi (envoyé, relancé, réponse) n'existe pas dans le code, seulement un
-  champ `status: pending` que personne ne fait évoluer.
+Après la capture, le travail se déroule dans Obsidian. L'utilisateur doit pouvoir
+y consulter immédiatement l'offre, son analyse et les documents de candidature,
+puis agir sans terminal et sans retourner dans Firefox :
 
-## La structure cible
+- décider de postuler ou d'écarter ;
+- générer les documents, y compris contre l'avis du modèle ;
+- réanalyser avec les prompts et documents personnels courants ;
+- actualiser le contexte entreprise ;
+- gérer les annexes et les pièces jointes ;
+- suivre l'état et la prochaine action.
 
-**1. L'unité est le dossier, pas le run.** Un dossier = un slug
-(`Entreprise - Poste - date`), déjà la clé des fichiers du vault. Toute
-commande prend un slug ou une URL et travaille sur les fichiers du dossier.
+## 2. Défauts de la structure actuelle
 
-**2. Des étapes indépendantes et rejouables**, chacune lisant le vault et
-écrivant un fichier :
+Le système est organisé autour d'un run technique, pas d'une candidature durable.
 
-| Étape | Entrée | Sortie | LLM |
-|---|---|---|---|
-| `capture` | URL ou contenu du plugin | `.offre.md`, `.pdf` | non |
-| `analyze` | `.offre.md` + documents perso | `.analyse.md` + analyse structurée | oui |
-| `company` | nom d'entreprise | `02_Companies/<nom>.md` | oui + Brave |
-| `letter` | analyse + fiche entreprise | `.lettre.md` | oui |
-| `outreach` | analyse | sections outreach | oui |
+### 2.1 Le modèle contrôle la génération
 
-Le pipeline actuel devient un simple enchaînement par défaut de ces étapes.
-Chaque étape reste appelable seule : c'est ce qui manque aujourd'hui.
+`Pipeline.run()` conditionne lettre et outreach à la recommandation du modèle.
+Après un NO-GO, aucun chemin public ne permet de produire les documents depuis
+une offre déjà traitée.
 
-**3. La décision est humaine, la note est un avis.** L'enchaînement par
-défaut s'arrête après `analyze`. `company`, `letter` et `outreach` partent
-dans deux cas : le modèle dit oui, ou la personne le demande. La demande doit
-exister aux trois endroits où la personne se trouve : un bouton dans le popup
-du plugin, une commande CLI, un endpoint HTTP.
+`refresh` ne résout pas le problème : il relance toute la chaîne et peut modifier
+le score et la recommandation.
 
-**4. L'entreprise est analysée à la demande.** Elle ne tourne plus à chaque
-offre mais au moment où une lettre est demandée (ou explicitement). Gain
-attendu d'après le lot : run médian de 118 s à environ 45 s, coût divisé par
-deux, sur toutes les offres écartées.
+### 2.2 Les résultats ne sont pas rejouables
 
-**5. Le suivi vit dans le frontmatter, la vue dans Obsidian.** Pas d'écran
-de suivi à coder. Le frontmatter de `.analyse.md` porte :
-`status` (`pending`, `a_postuler`, `ecarte`, `envoye`, `relance`, `entretien`,
-`refus`, `offre`), `decision_humaine`, `sent_at`, `next_action_at`. Une vue
-Obsidian Bases (`.base`) filtre et trie. Le code n'écrit que les transitions
-qu'il provoque (lettre générée → `a_postuler`).
+Le JSON complet de `AnalysisResult` n'est pas persisté. Les générateurs ont donc
+besoin d'une analyse présente en mémoire ou d'un nouvel appel LLM.
 
-**6. Chaque divergence est une mesure.** `decision` (modèle) et
-`decision_humaine` côte à côte dans le frontmatter : `scripts/runs_report.py`
-lit déjà `status` et peut calculer l'accord sans carnet tenu à la main. Les
-issues réelles (entretien, refus) deviennent ensuite le seul étalon valable
-des notes.
+Les anciennes versions sont écrites en Markdown, mais jamais relues. Elles ne
+fournissent pas une source machine fiable.
 
-**7. L'analyse sépare ce qui bloque de ce qui s'apprend.** Trois refus du lot
-portent sur un domaine absent (stationnement, plateforme, oncologie). La
-sortie structurée devrait distinguer `bloquants` (lieu, langue, habilitation,
-séniorité) et `ecarts_apprenables` (domaine, outil), et porter un champ
-`est_une_offre` qui arrête la chaîne sur une page hors sujet (cas #14).
-C'est du prompt et du schéma, à faire avec l'ajustement des prompts en cours.
+### 2.3 L'identité et le suivi sont dispersés
 
-## Ordre de marche depuis le code actuel
+Le slug dépend de l'entreprise, du poste et de la date. Le statut humain est
+attaché à une version d'analyse. Une réanalyse peut donc disperser l'état de la
+candidature entre plusieurs fichiers.
 
-Chaque tâche est livrable seule. Règles du projet : déléguer
-(`.claude/delegate-auto`), ouvrir chaque prompt de délégation par un contrôle
-de HEAD et `git merge --ff-only master`, relire le `git diff`,
-`uv run pytest` vert avant et après.
+### 2.4 L'entreprise est produite au mauvais moment pour la mauvaise utilisation
 
-**T1 — Forcer la production des documents (l'angle mort signalé).**
-- `AnalyzeRequest` (`app/models.py:15`) : champ `force_generate: bool = False`.
-- `Pipeline.run` (`app/pipeline.py:182`) : la lettre part si la porte passe
-  **ou** si `force_generate`. `runs.jsonl` garde `gate_passed` (avis du
-  modèle) et gagne `forced: true`, pour ne pas fausser la mesure de la porte.
-- CLI (`app/main.py`) : option `--force`. Plugin : bouton « Générer les
-  documents quand même » sur l'écran de résultat d'un NO-GO, sur le modèle du
-  bouton « Ré-analyser quand même » (`plugin/popup/popup.js`,
-  `sendAnalyzeMessage`).
-- **À vérifier avant de coder** : l'analyse structurée (`AnalysisResult`)
-  est-elle persistée, ou seul le Markdown l'est ? Lire
-  `app/services/obsidian_writer.py`. Si seul le Markdown existe, forcer après
-  coup impose de relancer l'analyse (`refresh` + `force_generate`, environ
-  0,03 $ et une note qui bouge). La bonne version persiste le JSON de
-  l'analyse à côté du dossier et ajoute une commande `generate <slug>` qui le
-  relit sans rappeler le modèle d'analyse.
-- Critère : un test où la porte est fermée, `force_generate` vrai, la lettre
-  est générée et la ligne de run porte `gate_passed: false, forced: true`.
+La recherche entreprise intervient avant la porte de génération, y compris pour
+des offres écartées, mais son rapport n'est transmis ni à l'analyse structurée
+de l'offre ni aux générateurs. Vérifié dans le code : `company_report` ne part
+que vers `obsidian_writer.write()` (`app/pipeline.py`), les générateurs ne
+reçoivent que l'analyse et le texte de l'offre. L'étape la plus longue du run
+(64 % du temps médian sur le lot d'octobre) ne sert aujourd'hui qu'à la lecture
+humaine.
 
-**T2 — Analyse entreprise à la demande.** Sortir `_analyze_company` du
-chemin par défaut ; l'appeler depuis `_generate_all` quand la fiche manque.
-Vérifier d'abord que le prompt d'analyse ne lit pas la fiche entreprise
-(les deux étapes tournent aujourd'hui en parallèle, donc a priori non).
+La proposition antérieure consistait à la reporter entièrement à la génération.
+Cette option est abandonnée : elle réduirait les coûts, mais priverait la
+génération, et peut-être la décision, d'un contexte jugé utile.
 
-**T3 — Arrêt sur page hors sujet.** Champ `est_une_offre` dans le schéma
-d'analyse ; si faux, ni PDF conservé, ni fiche entreprise, ni fichier dans
-`03_Applications`.
+## 3. Principes arbitrés
 
-**T4 — Champs de suivi et vue Bases.** Ajouter les champs du point 5 au
-frontmatter écrit par `obsidian_writer`, sans écraser une valeur posée à la
-main ; livrer un fichier `.base` d'exemple. Étendre `runs_report.py` à
-l'accord modèle/humain.
+### 3.1 La candidature est l'unité de travail
 
-**T5 — Étapes appelables seules.** Sous-commandes CLI (`capture`, `analyze`,
-`company`, `letter`) sur un slug. À ne faire qu'après T1–T4 : c'est la
-généralisation, et elle n'a de valeur que si les cas concrets l'ont réclamée.
+Chaque candidature possède un `application_id` stable. Le slug reste utilisé pour
+les noms de dossiers lisibles, mais ne constitue plus l'identifiant technique.
 
-## Ce que je ne changerais pas
+Les exécutions techniques, les analyses, les documents et les actions Obsidian se
+rattachent tous à cet identifiant.
 
-Le vault comme base de données et source de vérité des prompts, le journal
-`runs.jsonl` avec ses empreintes, le plugin qui extrait le DOM authentifié,
-la config stricte. Ce sont les bons choix ; le défaut est l'unité de travail,
-pas les briques.
+### 3.2 Le modèle recommande, l'utilisateur décide
 
-## Décisions encore ouvertes (héritées du lot)
+Les informations suivantes restent distinctes :
 
-Seuil 7,1 inscrit dans `analysis.md` ; passage archivé d'un document personnel lu comme un fait ; champ de durée lu comme une ancienneté globale ; contrôle
-mécanique des mots interdits ; environ 10 commits locaux non poussés.
+- `decision_modele` et les scores ;
+- `decision_humaine` : `undecided | apply | skip` ;
+- `status` : état courant de la candidature ;
+- `generation_reason` : `model_gate | human_request | regeneration`.
+
+Postuler contre l'avis du modèle ne modifie jamais l'analyse historique.
+
+### 3.3 Le contexte entreprise alimente les documents — et l'analyse si la mesure le confirme
+
+**Arbitré : la fiche entreprise sert la lettre et l'outreach.** Elle est injectée
+dans les générateurs. C'est le premier changement à livrer (lot 1) : il ne
+dépend ni de la structure en dossiers ni de l'extraction légère.
+
+**À mesurer avant de décider : l'injection dans l'analyse de l'offre.**
+L'analyse du texte seul permet d'évaluer les exigences déclarées, les mots-clés et
+l'adéquation apparente au profil. Elle ne permet pas d'évaluer correctement :
+
+- la crédibilité du projet ;
+- la maturité et l'organisation de l'entreprise ;
+- les contradictions avec le discours de l'offre ;
+- certains enjeux de trajectoire ;
+- les angles personnalisés de la lettre et des prises de contact.
+
+C'est une hypothèse, pas un constat. Elle a un coût : une extraction légère en
+amont, la recherche entreprise sur toutes les offres y compris écartées, et une
+variable de plus dans une note qui varie déjà de 11,5 à 26,0 sur un texte
+identique. La fiche injectée est en outre une synthèse forcée dans 23 cas sur
+23 du lot.
+
+**Protocole de mesure** (lot 2, avant toute refonte de l'analyse). Les 22 fiches
+entreprises du lot d'octobre existent déjà dans `02_Companies` :
+
+1. réanalyser les 22 offres avec la fiche injectée, même prompt, mêmes documents
+   (environ 0,35 $) ;
+2. comparer la décision du modèle au carnet de verdicts (hors du dépôt), avant et après injection ;
+3. lire en particulier les six divergences connues.
+
+Si l'accord avec la décision humaine s'améliore, l'injection est adoptée avec le
+parcours de la section 4. Sinon, la fiche reste un contexte de génération et de
+préparation d'entretien, et l'extraction légère ne garde que son rôle de garde
+(arrêter une page qui n'est pas une offre).
+
+### 3.4 La fiche entreprise reste réutilisable
+
+On distingue :
+
+- une fiche entreprise factuelle et sourcée : activité, taille, produits,
+  financement, organisation, signaux techniques et culturels ;
+- l'interprétation de cette fiche pour un poste et un profil particuliers, qui
+  appartient à l'analyse de la candidature.
+
+Une fiche utilisée pour une autre offre n'introduit donc pas dans la suivante des
+conclusions liées à un poste antérieur.
+
+### 3.5 Le parcours en un clic est conservé quand le modèle recommande
+
+La génération automatique reste possible, mais uniquement si :
+
+- la page est une offre valide ;
+- la fiche entreprise est disponible ;
+- aucun bloquant n'est détecté ;
+- le modèle recommande la candidature (`decision_modele: true`) ;
+- l'utilisateur n'a pas déjà décidé d'écarter l'offre.
+
+**Pas de seuil élevé à calibrer.** La variance mesurée sur entrée identique
+(chance de 2,5 à 5,5 sur quatre runs) fait d'un seuil sur `score_chance` un tirage
+au sort à son voisinage, et l'enjeu est faible : une génération automatique ne
+produit que des brouillons, pour environ 0,02 $, et n'envoie jamais la
+candidature. Le seuil de 7,1 inscrit dans le prompt d'analyse reste une question
+de prompt, traitée dans l'ajustement en cours.
+
+### 3.6 Les coûts ne sont jamais déclenchés par une édition de propriété
+
+L'édition du frontmatter dans Obsidian reste sans effet d'exécution. Les appels LLM
+sont lancés uniquement par des commandes explicites.
+
+Aucun observateur de fichiers ne surveille `decision_humaine` pour déclencher une
+génération.
+
+## 4. Parcours cible
+
+```text
+Firefox
+  ↓
+Archivage de l’offre
+  ↓
+Extraction légère : offre valide ? entreprise ? poste ?
+  ↓
+Chargement ou création de la fiche entreprise
+  ↓
+Analyse contextuelle : offre + profil + fiche entreprise
+  ↓
+  ├─ seuil élevé et contrôles satisfaits
+  │    → génération automatique des brouillons
+  │
+  └─ autres cas
+       → revue dans Obsidian
+            ├─ écarter
+            ├─ générer quand même
+            ├─ réanalyser
+            ├─ actualiser l’entreprise puis réanalyser
+            └─ suivre la candidature
+```
+
+### Conséquence technique : une extraction légère, si la mesure de 3.3 est positive
+
+Ce parcours suppose l'injection de la fiche dans l'analyse. Si la mesure est
+négative, la recherche entreprise garde sa place actuelle (en parallèle de
+l'analyse) et sa sortie part vers les générateurs seulement.
+
+
+Le nom de l'entreprise est aujourd'hui extrait par l'analyse complète. On ne peut
+donc pas injecter le rapport entreprise dans le même appel sans dépendance
+circulaire.
+
+Une petite étape structurée `extract_offer_metadata` est introduite avant la
+recherche :
+
+```yaml
+est_une_offre: true
+entreprise: ...
+poste: ...
+localisation: ...
+```
+
+Elle emploie un modèle configurable et une sortie courte. Elle évite une seconde
+analyse complète et permet d'arrêter les pages hors sujet avant la recherche
+entreprise.
+
+Ce nouvel appel a un coût ; il est préférable à deux analyses complètes et devra
+être mesuré comme les autres étapes.
+
+Si la recherche entreprise échoue, une analyse partielle peut être produite, mais
+elle porte `analysis_completeness: without_company` et ne déclenche pas la
+génération automatique.
+
+## 5. Structure des dossiers
+
+### 5.1 Candidature
+
+Chaque dossier présente directement les trois documents consultés le plus
+souvent. Leurs noms portent le slug en préfixe : trente notes nommées
+`Candidature.md` rendraient ambigus le sélecteur rapide, la recherche et les liens
+`[[Candidature]]`.
+
+```text
+03_Applications/
+  {slug}/
+    {slug} - Analyse.md
+    {slug} - Candidature.md
+    {slug} - Offre.md
+    annexes/
+      Offre.pdf
+      {pièces jointes ajoutées manuellement}
+      analyses/
+        {analysis_id}.json
+        {analysis_id}.md
+      documents/
+        {generation_id}.json
+        {generation_id}.md
+```
+
+Rôles des fichiers de première ligne :
+
+- `{slug} - Offre.md` : texte archivé, URL et provenance de la capture ;
+- `{slug} - Analyse.md` : analyse contextuelle courante, écrite principalement
+  pour la lecture ;
+- `{slug} - Candidature.md` : note stable de suivi, actions QuickAdd et document
+  unique combinant lettre et outreach.
+
+Dans la suite, `Offre.md`, `Analyse.md` et `Candidature.md` désignent ces trois
+fichiers préfixés.
+
+Le PDF et tous les documents auxiliaires sont regroupés dans `annexes/`, notamment
+les CV, courriers externes ou autres fichiers ajoutés manuellement.
+
+Les annexes manuelles ne sont ni renommées, ni déplacées, ni réécrites par le
+programme. Elles ne sont pas injectées dans les prompts sauf déclaration explicite.
+
+### 5.2 Versions courantes et historique
+
+Les trois fichiers de première ligne restent à des chemins stables. Les révisions
+sont rangées dans `annexes/`.
+
+Pour une nouvelle analyse :
+
+1. attribuer un nouvel `analysis_id` ;
+2. écrire le JSON correspondant dans `annexes/analyses/` ;
+3. archiver l'ancienne `Analyse.md` sous son ancien identifiant ;
+4. écrire la nouvelle analyse courante dans `Analyse.md` ;
+5. mettre à jour la projection de suivi dans `Candidature.md` ;
+6. préserver décision humaine, statut, documents envoyés et annotations.
+
+Pour une nouvelle génération :
+
+1. attribuer un `generation_id` ;
+2. archiver le document courant s'il doit être remplacé ;
+3. préserver les sections non régénérées et les corrections manuelles ;
+4. écrire le JSON dans `annexes/documents/` ;
+5. produire le document unique courant dans `Candidature.md` ;
+6. conserver les propriétés de suivi déjà renseignées.
+
+Les fichiers d'historique sont ajoutés seulement lorsqu'une nouvelle version rend
+l'archivage nécessaire ; il n'y a pas de double écriture systématique dans trois
+emplacements.
+
+### 5.3 Entreprise
+
+```text
+02_Companies/
+  {company_slug}/
+    Entreprise.md
+    revisions/
+      {company_revision_id}.json
+      {company_revision_id}.md
+```
+
+Chaque analyse référence le `company_revision_id` utilisé. Les documents référencent
+à leur tour l'analyse et la même révision entreprise.
+
+Actualiser l'entreprise ne réécrit pas les anciennes analyses. Elle marque le
+contexte courant comme obsolète lorsque nécessaire :
+
+```yaml
+context_outdated: true
+```
+
+La réanalyse utilise par défaut la nouvelle fiche courante. La génération ne mélange
+pas une analyse fondée sur une version avec une fiche plus récente : une réanalyse
+est alors demandée, ou le choix de conserver l'ancien contexte est explicité.
+
+## 6. Modèle de suivi
+
+`Candidature.md` est la note canonique du cycle de vie. Ses propriétés sont présentes
+dès l'analyse, même avant qu'une lettre existe :
+
+```yaml
+---
+type: candidature
+schema_version: 1
+application_id: 7f2e4f3d-...
+entreprise: ...
+poste: ...
+source_url: https://...
+decision_humaine: undecided
+status: to_review
+decision_modele: false
+score_chance: 5.8
+current_analysis_id: ...
+current_generation_id:
+company_revision_id: ...
+context_outdated: false
+analysis_completeness: complete
+next_action_at:
+sent_at:
+closed_reason:
+---
+```
+
+`decision_modele`, `score_chance`, les identifiants courants et les indicateurs de
+complétude sont des projections gérées par le programme. Ils permettent à Bases de
+suivre l'analyse courante sans interroger plusieurs notes.
+
+Les champs destinés à l'utilisateur sont :
+
+- `decision_humaine` ;
+- `status` ;
+- `next_action_at` ;
+- `sent_at` ;
+- `closed_reason`.
+
+Valeurs minimales :
+
+```text
+decision_humaine : undecided | apply | skip
+status           : to_review | to_prepare | ready | sent | interview | closed
+closed_reason    : rejected | offer | withdrawn | no_response
+```
+
+Les événements détaillés restent dans une section datée du corps de la note.
+`runs.jsonl` reste réservé aux exécutions techniques et ne devient pas un historique
+métier.
+
+## 7. Validation d'Obsidian Bases
+
+### 7.1 Compatibilité établie par la documentation
+
+La fonction officielle :
+
+```text
+file.inFolder(folder)
+```
+
+renvoie vrai si le fichier se trouve dans le dossier indiqué **ou dans l'un de ses
+sous-dossiers**.
+
+Bases indexe les fichiers du vault, et non uniquement un niveau de dossier. La
+structure choisie est donc compatible avec un tableau de suivi global.
+
+Le préfixe par slug rend aussi les noms de notes uniques dans tout le vault.
+
+### 7.2 Base proposée
+
+Emplacement : `03_Applications/Suivi.base`.
+
+```yaml
+filters:
+  and:
+    - 'file.inFolder("03_Applications")'
+    - 'file.ext == "md"'
+    - 'type == "candidature"'
+
+properties:
+  note.entreprise:
+    displayName: Entreprise
+  note.poste:
+    displayName: Poste
+  note.decision_humaine:
+    displayName: Décision
+  note.status:
+    displayName: Statut
+  note.score_chance:
+    displayName: Score
+  note.next_action_at:
+    displayName: Prochaine action
+  note.context_outdated:
+    displayName: Contexte à actualiser
+
+views:
+  - type: table
+    name: Toutes
+    order:
+      - entreprise
+      - poste
+      - decision_humaine
+      - status
+      - score_chance
+      - next_action_at
+      - file.folder
+
+  - type: table
+    name: À examiner
+    filters:
+      - 'status == "to_review"'
+    order:
+      - entreprise
+      - poste
+      - decision_modele
+      - score_chance
+      - decision_humaine
+
+  - type: table
+    name: À préparer
+    filters:
+      - 'decision_humaine == "apply"'
+      - 'status == "to_prepare"'
+    order:
+      - entreprise
+      - poste
+      - current_generation_id
+      - next_action_at
+
+  - type: table
+    name: Relances
+    filters:
+      - 'next_action_at && next_action_at <= today()'
+      - 'status != "closed"'
+    order:
+      - next_action_at
+      - entreprise
+      - poste
+      - status
+
+  - type: table
+    name: Divergences
+    filters:
+      - '(decision_modele == false && decision_humaine == "apply") || (decision_modele == true && decision_humaine == "skip")'
+    order:
+      - entreprise
+      - poste
+      - decision_modele
+      - decision_humaine
+      - score_chance
+```
+
+`file.folder` est conservé dans la vue générale pour distinguer et diagnostiquer les
+dossiers. Les autres vues privilégient `entreprise` et `poste`.
+
+### 7.3 Test local obligatoire avant migration
+
+Sur un dossier de candidature normalisé :
+
+1. ouvrir `Suivi.base` ;
+2. vérifier qu'une seule ligne apparaît par candidature ;
+3. vérifier que `Analyse.md`, `Offre.md`, les annexes et les notes d'historique ne
+	créent pas d'autres lignes ;
+4. modifier `decision_humaine` depuis la Base ;
+5. vérifier que seule la propriété de `Candidature.md` est modifiée ;
+6. vérifier qu'aucun run LLM n'est déclenché ;
+7. tester les vues de relance et de divergence ;
+8. contrôler que les liens et le sélecteur rapide ouvrent la bonne note ;
+9. enregistrer `Candidature.md` après une édition manuelle avec le plugin Linter
+	actif, puis vérifier que le frontmatter écrit par le programme et les
+	marqueurs de section sont intacts. Le Linter reformate à l'enregistrement et à
+	la modification de fichier, et il a déjà réécrit des prompts en silence. Si un
+	marqueur ou une propriété bouge, exclure `03_Applications` via
+	`foldersToIgnore` avant la migration.
+
+Cette validation doit précéder toute migration massive.
+
+## 8. Actions depuis Obsidian
+
+### 8.1 Modifications simples
+
+Les opérations sans appel LLM utilisent les fonctionnalités natives :
+
+- édition des propriétés dans Bases ;
+- rédaction et annotation dans `Candidature.md` ;
+- ajout de pièces jointes dans `annexes/` ;
+- ouverture des liens entre offre, analyse et candidature.
+
+### 8.2 Commandes exécutables
+
+QuickAdd est utilisé comme adaptateur entre Obsidian et FastAPI :
+
+- `JSM Prepare` : générer les documents manquants ;
+- `JSM Regenerate` : régénérer explicitement tout ou partie des documents ;
+- `JSM Reanalyze` : réanalyser depuis le texte archivé ;
+- `JSM Company` : actualiser la fiche entreprise ;
+- `JSM Company Reanalyze` : actualiser l'entreprise puis réanalyser ;
+- `JSM Normalize` : normaliser un ancien dossier à la demande.
+
+Un script JavaScript commun :
+
+1. récupère la note active ;
+2. lit son `application_id` ;
+3. vérifie qu'elle appartient à un dossier normalisé ;
+4. appelle le serveur local avec `requestUrl` et `X-Auth-Token` ;
+5. affiche l'état de l'opération dans une notification ;
+6. retourne les artefacts créés et les erreurs.
+
+Les trois notes de première ligne portent `application_id`, afin que les actions
+restent disponibles depuis l'offre, l'analyse ou la candidature.
+
+Des liens `obsidian://quickadd` peuvent être intégrés aux notes sans ajouter le
+plugin Buttons. Le token est stocké dans les paramètres secrets de QuickAdd, jamais
+dans les notes ou le dépôt.
+
+Depuis Obsidian, la réanalyse utilise `.offre.md`. Aucun fetch ne remplace
+silencieusement le contenu archivé par une version publique. Pour analyser une
+version en ligne différente, il faut repasser par Firefox.
+
+## 9. Sources JSON et documents uniques
+
+### 9.1 Analyse
+
+Chaque analyse possède :
+
+- une vue humaine `Analyse.md` pour la version courante ;
+- un JSON strict et versionné dans `annexes/analyses/`.
+
+Le JSON permet de produire les documents sans rappeler `OfferAnalyzer`.
+
+### 9.2 Lettre et outreach
+
+Un seul document humain est conservé dans `Candidature.md`. **Arbitré** : le
+regroupement est voulu malgré le coût des marqueurs de section, car il donne la
+vue d'ensemble et permet de juger la cohérence entre lettre, accroche, e-mail
+et suggestions CV.
+
+```text
+Lettre de motivation
+Accroche LinkedIn
+Email d’introduction
+Suggestions CV
+```
+
+Le JSON correspondant conserve séparément :
+
+```yaml
+schema_version: 1
+generation_id: ...
+application_id: ...
+analysis_id: ...
+company_revision_id: ...
+letter: ...
+outreach:
+  accroche_linkedin: ...
+  email_introduction:
+    objet: ...
+    corps: ...
+  suggestions_cv: ...
+prompt_versions: ...
+docs_version: ...
+generated_at: ...
+```
+
+Le JSON est la source des sorties générées et de leur provenance. Le Markdown reste
+le document courant après correction humaine.
+
+Une régénération partielle ne reconstruit jamais les autres sections depuis un
+ancien JSON. Des marqueurs stables permettent de remplacer uniquement la section
+demandée. Une version marquée `edited` ou `sent` est archivée avant remplacement.
+
+## 10. Contrats backend et CLI
+
+Endpoints minimaux :
+
+```http
+POST /applications/{application_id}/documents
+{
+  "documents": ["letter", "outreach"],
+  "regenerate": false
+}
+
+POST /applications/{application_id}/reanalysis
+
+POST /applications/{application_id}/company-analysis
+
+POST /applications/{application_id}/company-reanalysis
+
+POST /applications/{application_id}/normalize
+```
+
+Règles :
+
+- validation stricte des requêtes ;
+- mêmes contrôles d'authentification et de chemin que dans l'existant ;
+- sérialisation des actions pour éviter les écritures concurrentes ;
+- réponses listant les artefacts créés, conservés, ignorés et en échec ;
+- aucune génération ne rappelle l'analyse d'offre ;
+- aucune réanalyse ne réinitialise le suivi ;
+- une action déjà satisfaite ne coûte rien sans `regenerate: true` ;
+- `application_id`, `analysis_id`, `company_revision_id`, `action` et
+  `generation_reason` figurent dans le journal.
+
+Commandes équivalentes :
+
+```bash
+python -m app.main generate <application_id> letter outreach
+python -m app.main reanalyze <application_id>
+python -m app.main company <application_id>
+python -m app.main company-reanalyze <application_id>
+python -m app.main normalize <application_id>
+```
+
+`AnalyzeResponse` expose également `application_id`, y compris lors d'une
+déduplication.
+
+## 11. Migration homogène à la demande
+
+Les anciens dossiers ne constituent pas un deuxième mode de fonctionnement.
+
+`JSM Normalize` et `normalize <application_id>` :
+
+1. attribuent les identifiants ;
+2. créent le dossier et les trois notes de première ligne ;
+3. déplacent le PDF dans `annexes/` ;
+4. reprennent le statut, les dates et les annotations ;
+5. enregistrent les anciennes versions ;
+6. construisent les projections nécessaires à Bases ;
+7. marquent les données manquantes ;
+8. proposent une réanalyse lorsque le JSON structuré est absent.
+
+Le JSON des anciennes analyses n'est pas reconstitué en parsant leur Markdown. Une
+réanalyse depuis le texte archivé est effectuée à la demande.
+
+La compatibilité avec l'ancien format vit uniquement dans l'outil de normalisation.
+Le backend, QuickAdd, les vues Bases et les générateurs manipulent ensuite un seul
+format.
+
+## 12. Ordre de mise en œuvre
+
+### Lot 0 — Préserver le lot de référence
+
+Aucune modification fonctionnelle pendant l'évaluation des prompts en cours. Les
+changements de contexte entreprise, de flux et de provenance seront évalués sur un
+nouveau lot identifiable.
+
+### Lot 1 — L'angle mort, sur le format actuel
+
+Livrable sans attendre la refonte des dossiers :
+
+- persister le JSON de `AnalysisResult` à côté de l'analyse Markdown actuelle ;
+- injecter la fiche entreprise dans les générateurs de lettre et d'outreach
+  (section 3.3) ;
+- commande `generate <slug>` et endpoint équivalent : produire lettre et outreach
+  depuis le JSON persisté, sans rappeler `OfferAnalyzer`, quelle que soit la
+  décision du modèle ;
+- `generation_reason` (`model_gate | human_request`) dans `runs.jsonl`, pour ne
+  pas fausser la mesure de la porte ;
+- dans le plugin, un bouton « Générer les documents quand même » sur le résultat
+  d'un NO-GO.
+
+Critère : un test où la porte est fermée, la génération demandée, la lettre
+écrite, aucun appel à `OfferAnalyzer` et la ligne de run portant
+`generation_reason: human_request`.
+
+Les offres analysées avant le lot 1 n'ont pas de JSON : pour elles, `generate`
+exige une réanalyse explicite.
+
+### Lot 2 — Mesurer l'injection entreprise dans l'analyse
+
+Protocole de la section 3.3. Décide si l'extraction légère et le parcours de la
+section 4 entrent dans le lot 4.
+
+### Lot 3 — Schémas, identifiants et structure
+
+- définir candidature, entreprise, analyse et génération ;
+- introduire `application_id`, `analysis_id`, `generation_id` et
+  `company_revision_id` ;
+- écrire les trois notes de première ligne et les JSON ;
+- implémenter la lecture du format en dossiers.
+
+### Lot 4 — Extraction et contexte entreprise
+
+- ajouter `extract_offer_metadata` (au minimum comme garde contre les pages qui
+  ne sont pas des offres) ;
+- rendre la fiche entreprise factuelle et réutilisable : aujourd'hui son titre
+  porte le poste de la première offre qui l'a produite ;
+- si le lot 2 est positif : injecter sa version dans l'analyse contextuelle,
+  ajouter `analysis_completeness` et `context_outdated` ;
+- mesurer séparément extraction, entreprise et analyse.
+
+### Lot 5 — Actions autonomes
+
+- génération depuis le JSON d'analyse, étendue au format en dossiers ;
+- réanalyse depuis le texte archivé ;
+- actualisation entreprise ;
+- régénération partielle avec conservation des modifications humaines ;
+- endpoints et CLI.
+
+### Lot 6 — Obsidian et Bases
+
+- installer QuickAdd et les macros ;
+- livrer `Suivi.base` ;
+- exécuter le test local Bases avant migration ;
+- normaliser les anciens dossiers à la demande.
+
+### Lot 7 — Automatisation
+
+- calculer les divergences modèle/humain dans `runs_report.py` ;
+- activer la génération automatique sur `decision_modele: true` avec les
+  contrôles de la section 3.5 ;
+- conserver `generation_reason` pour comparer les runs automatiques et manuels.
+
+## 13. Tests et invariants
+
+1. Une Base avec dossiers imbriqués affiche une ligne par `Candidature.md` et aucune
+	ligne pour les autres artefacts.
+2. Une modification de propriété depuis Bases ne déclenche aucun appel HTTP ou LLM.
+3. Une génération humaine après NO-GO n'appelle pas `OfferAnalyzer` et ne modifie
+	aucun score.
+4. Une réanalyse conserve `application_id`, la décision humaine, le statut et les
+	documents envoyés.
+5. Une réanalyse utilise le texte archivé par défaut et ne lance aucun fetch de
+	substitution.
+6. La génération automatique exige une fiche entreprise, `decision_modele: true`
+	et l'absence de bloquant.
+7. Un `decision_humaine: skip` empêche toute nouvelle génération automatique.
+8. Une actualisation entreprise ne réécrit pas les anciennes analyses et signale le
+	contexte obsolète.
+9. Une régénération partielle conserve les autres sections et les modifications
+	manuelles.
+10. Les pièces jointes ajoutées dans `annexes/` ne sont jamais renommées ni écrasées.
+11. Une seconde action identique ne produit aucun coût sans régénération explicite.
+12. Un dossier normalisé exécute exactement les mêmes opérations qu'un nouveau
+	 dossier.
+13. Les JSON persistés sont strictement relisibles ; les clés inconnues des requêtes
+	 sont refusées.
+14. Le token n'apparaît ni dans les notes, ni dans les réponses, ni dans les
+	 journaux.
+
+## 14. Ce qui reste exclu
+
+- une base de données supplémentaire ;
+- une interface web de suivi ;
+- LangGraph ;
+- un plugin Obsidian maison avant d'avoir éprouvé QuickAdd ;
+- un observateur de fichiers déclenchant des appels payants ;
+- une compatibilité ancien format dispersée dans tous les modules ;
+- l'injection automatique des annexes manuelles dans les prompts ;
+- l'envoi automatique des candidatures.
+
+## 15. Arbitrages restant ouverts
+
+1. Injection de la fiche entreprise dans l'analyse : décidée par la mesure du
+	lot 2.
+2. Modèle utilisé pour l'extraction légère de l'identité de l'offre.
+3. Conditions exactes de fraîcheur d'une fiche entreprise.
+4. Contrat détaillé des bloquants et des écarts apprenables dans le nouveau prompt
+	d'analyse contextuelle.
+
+## Arbitrages du 2026-11-23
+
+| Point | Décision |
+|---|---|
+| Rôle de l'analyse entreprise | Elle sert la lettre et l'outreach (lot 1) ; son injection dans l'analyse est mesurée d'abord (lot 2) |
+| Ordre de mise en œuvre | L'angle mort (générer contre l'avis du modèle) passe en premier, sur le format actuel |
+| Lettre et outreach | Restent regroupés dans `Candidature.md`, pour la vue d'ensemble et la cohérence |
+| Plugin Linter | Testé avant migration (section 7.3, point 9) |
+| Noms de fichiers | Préfixés par le slug |
+| Génération automatique | Sur `decision_modele: true` et contrôles, sans seuil élevé à calibrer |
+
+## Références techniques
+
+- Bases, stockage dans les propriétés des notes :
+  <https://obsidian.md/help/bases>
+- Bases, syntaxe et propriétés `file.*` :
+  <https://obsidian.md/help/bases/syntax>
+- Bases, `file.inFolder()` incluant les sous-dossiers :
+  <https://obsidian.md/help/bases/functions>
+- QuickAdd, scripts utilisateur :
+  <https://quickadd.obsidian.guide/docs/UserScripts>
+- QuickAdd, paramètres secrets :
+  <https://quickadd.obsidian.guide/docs/Advanced/scriptsWithSettings>
+- QuickAdd, URI déclenchant une action :
+  <https://quickadd.obsidian.guide/docs/Advanced/ObsidianUri>
