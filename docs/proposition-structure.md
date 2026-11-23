@@ -1,7 +1,7 @@
 ---
 created: 2026-11-22
 status: proposition arbitrée le 2026-11-23, à replier dans decisions.md
-modified: 2026-11-23
+modified: 2026-11-24
 ---
 
 # Du pipeline d'analyse au dossier de candidature piloté depuis Obsidian
@@ -184,7 +184,7 @@ Chargement ou création de la fiche entreprise
   ↓
 Analyse contextuelle : offre + profil + fiche entreprise
   ↓
-  ├─ seuil élevé et contrôles satisfaits
+  ├─ `decision_modele: true` et contrôles de 3.5 satisfaits
   │    → génération automatique des brouillons
   │
   └─ autres cas
@@ -540,7 +540,7 @@ Des liens `obsidian://quickadd` peuvent être intégrés aux notes sans ajouter 
 plugin Buttons. Le token est stocké dans les paramètres secrets de QuickAdd, jamais
 dans les notes ou le dépôt.
 
-Depuis Obsidian, la réanalyse utilise `.offre.md`. Aucun fetch ne remplace
+Depuis Obsidian, la réanalyse utilise `{slug} - Offre.md` (le texte archivé). Aucun fetch ne remplace
 silencieusement le contenu archivé par une version publique. Pour analyser une
 version en ligne différente, il faut repasser par Firefox.
 
@@ -779,7 +779,7 @@ section 4 entrent dans le lot 4.
 ## 15. Arbitrages restant ouverts
 
 1. Injection de la fiche entreprise dans l'analyse : décidée par la mesure du
-	lot 2.
+	lot 2. La référence du lot 2 est le lot d'octobre.
 2. Modèle utilisé pour l'extraction légère de l'identité de l'offre.
 3. Conditions exactes de fraîcheur d'une fiche entreprise.
 4. Contrat détaillé des bloquants et des écarts apprenables dans le nouveau prompt
@@ -795,6 +795,17 @@ section 4 entrent dans le lot 4.
 | Plugin Linter | Testé avant migration (section 7.3, point 9) |
 | Noms de fichiers | Préfixés par le slug |
 | Génération automatique | Sur `decision_modele: true` et contrôles, sans seuil élevé à calibrer |
+
+## Arbitrages du 2026-11-24
+
+| Point | Décision |
+|---|---|
+| Référence du lot 2 | Le lot d'octobre (`prompt_version 3f2cb3b3`, `docs_version 7f500522`) |
+| Prompts | Aucun ajustement avant la mesure du lot 2 ; les retouches de fond du prompt d'analyse viennent après |
+| Ordre | Lot 1, puis la colonne de verdicts du carnet du carnet, puis le lot 2 |
+| Parallélisme | Hors lot 2, les autres lots peuvent avancer en parallèle, sous réserve des conflits de fichiers (lots 3 et 4 après le lot 1) et sans régénérer les fiches entreprise avant le lot 2 |
+| Noms de fichiers | Confirmé : préfixés par le slug |
+| Lot 1, contexte entreprise | Les générateurs reçoivent aussi la fiche déjà présente dans le vault (aujourd'hui `company_report` vaut `None` quand la fiche existe, `app/pipeline.py`) |
 
 ## Références techniques
 
