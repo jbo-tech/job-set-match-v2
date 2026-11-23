@@ -37,6 +37,7 @@ fi
 npx --yes web-ext@8 sign \
     --source-dir="$PLUGIN_DIR" \
     --artifacts-dir="$PLUGIN_DIR/web-ext-artifacts" \
+    --ignore-files sign.sh \
     --channel=unlisted
 
 echo

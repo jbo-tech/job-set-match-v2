@@ -1,12 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Job Set & Match",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Analyse une offre d'emploi ouverte dans Firefox via le backend local.",
   "browser_specific_settings": {
     "gecko": {
       "id": "jobsetmatch@local",
-      "strict_min_version": "115.0"
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   },
   "permissions": [
