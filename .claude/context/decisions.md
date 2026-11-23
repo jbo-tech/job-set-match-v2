@@ -279,3 +279,27 @@ Décisions techniques et leur contexte. Ajoutés via `/retro`.
 **Alternatives considérées** : avertir sans échouer (écarté : un avertissement dans un log de 57 Ko n'est pas lu).
 **Date** : 2026-10-21
 
+
+### Le CV et les questions d'entretien sortent du contexte envoyé au modèle
+**Décision** : `cv` et `questions` ne sont plus déclarés dans `vault.personal_docs`. Les quatre documents restants (`profil`, `experiences`, `pitch`, `personnalite`) forment un seul bloc cacheable.
+**Contexte** : le CV répète les fiches d'expérience, il n'existe que pour produire le PDF ; `questions` est un carnet de préparation enrichi après chaque entretien, sans rôle dans l'analyse. Ensemble : 17 134 caractères payés à chaque appel, quatre appels par run.
+**Alternatives considérées** : les garder avec `cache: false` (écarté : le cache réduit le prix, pas le bruit dans le contexte).
+**Date** : 2026-10-22
+
+### Le style des lettres vit dans le document `personnalite`, pas dans le prompt
+**Décision** : `generation.md` garde le positionnement, les mots interdits, les garde-fous factuels, la structure et la grille de contrôle ; le style renvoie au document `personnalite`, déclaré source de vérité, et n'est plus recopié. L'exemple de lettre est supprimé.
+**Contexte** : l'exemple enseignait quatre formulations que le prompt interdisait. Deux copies du style divergent ; le document vivant est celui que l'utilisateur corrige.
+**Alternatives considérées** : garder un exemple corrigé (écarté : un exemple est imité plus fidèlement qu'une règle, y compris dans ses tics).
+**Date** : 2026-10-22
+
+### Du pipeline au dossier de candidature : direction arbitrée
+**Décision** : le projet évolue vers un dossier de candidature à identifiant stable, piloté depuis Obsidian (Bases pour le suivi, QuickAdd pour les actions), où le modèle recommande et l'utilisateur décide. La fiche entreprise sert la lettre et l'outreach ; son injection dans l'analyse de l'offre sera décidée par une mesure sur les 22 fiches existantes. Le premier lot traite l'angle mort (générer contre l'avis du modèle) sur le format actuel. Détail, ordre des lots et invariants : `docs/proposition-structure.md`.
+**Contexte** : le lot d'octobre montre une porte ouverte 1 fois sur 25, six divergences entre le modèle et l'utilisateur, et une analyse entreprise qui prend 64 % du run sans être lue par aucun appel.
+**Alternatives considérées** : reporter l'analyse entreprise à la génération (écarté : prive la lettre du contexte) ; séparer lettre et suivi dans deux notes (écarté par l'utilisateur : la vue d'ensemble et la cohérence entre documents priment) ; seuil élevé calibré pour la génération automatique (écarté : variance mesurée trop forte, enjeu faible).
+**Date** : 2026-11-23
+
+### Le plugin persiste par signature AMO unlisted
+**Décision** : l'extension est signée en canal `unlisted` via `plugin/sign.sh` et installée depuis le `.xpi`. Le manifeste déclare `data_collection_permissions: {required: ["none"]}` : le contenu de page ne part que vers le backend local de l'utilisateur.
+**Contexte** : un module chargé depuis `about:debugging` disparaît à chaque redémarrage, et Firefox stable refuse un `.xpi` non signé.
+**Alternatives considérées** : Firefox Developer Edition avec `xpinstall.signatures.required=false` (écarté : changer de navigateur pour un outil).
+**Date** : 2026-11-23

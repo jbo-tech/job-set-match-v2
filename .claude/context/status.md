@@ -1,12 +1,26 @@
 # Status
 
 ## Objectif
-Outil personnel de veille emploi : capture d'offre depuis Firefox → analyse Claude (offre + entreprise + profil) → dossier structuré dans vault Obsidian → dashboard via Obsidian Bases.
+Outil personnel de recherche d'emploi : capture d'offre depuis Firefox → analyse (offre + entreprise + profil) → dossier dans le vault Obsidian → suivi de la candidature dans Obsidian Bases. **Direction arbitrée le 2026-11-23** : passer d'un pipeline organisé autour du run à un dossier de candidature piloté depuis Obsidian, où le modèle recommande et l'utilisateur décide. Référence unique : `docs/proposition-structure.md`.
 
 ## Focus actuel
-**Le lot de référence, et rien d'autre.** Les étapes 1 et 2 de `docs/test-protocol.md` sont franchies, les défauts qu'elles ont révélés sont corrigés, et la passe de fiabilisation est close : 308 tests, ruff propre, dix constats de revue traités. Reste l'étape 3 — 10 à 15 offres réelles, `JSM_RUN_LOT` exporté, `JSM_RUN_CASE` sur les cas 8, 9, 14, 15 seulement — puis l'étape 4. Discipline du protocole : **mesurer et documenter, ne rien corriger pendant le lot**. Choisir les offres **loin du seuil de décision** (D9 tranché : la porte échantillonne du bruit, elle ne discrimine pas).
+**Lot 1 de `docs/proposition-structure.md`, dans une nouvelle session** : traiter l'angle mort (générer lettre et outreach contre l'avis du modèle) sur le format actuel. Persister le JSON de `AnalysisResult`, injecter la fiche entreprise dans les deux générateurs, commande `generate <slug>` + endpoint, `generation_reason` dans `runs.jsonl`, bouton plugin sur un NO-GO. Le lot 0 tient en parallèle : l'utilisateur ajuste les prompts sur les analyses du lot d'octobre, aucune modification fonctionnelle de l'analyse pendant ce temps.
 
 ## Log
+
+### 2026-11-23 (couvre 2026-10-22 → 2026-11-23)
+- Done: **Lot de référence exécuté et lu, documents du vault alignés, style des lettres délégué, deux propositions de restructuration fusionnées et arbitrées, plugin rendu signable.**
+  - **Contexte envoyé au modèle allégé** : `cv` et `questions` retirés de `personal_docs` (le CV est redondant, il sert à produire le PDF ; `questions` prépare les entretiens). −17 134 caractères par appel ; tout le bloc restant est cacheable. `test_config_strict.py` ne dépend plus d'une clé précise.
+  - **Vault aligné sur les corrections de l'utilisateur** : fiche entreprise corrigée, documents personnels du vault mis à jour (positionnement, ancres narratives, garde-fous factuels).
+  - **Style des lettres délégué au document `personnalite`** : `generation.md` réécrit sans exemple de lettre, `outreach.md` gagne une section style ; graines du dépôt identiques octet pour octet aux fichiers du vault.
+  - **Plugin** : trois modes d'échec distingués (onglet en veille, page en chargement, injection refusée), message brut journalisé, une relance de 200 ms côté popup. Puis `data_collection_permissions` déclaré et `sign.sh` exclu du `.xpi` : `web-ext lint` à 0 erreur, 0 avertissement, version 0.1.2. **Le plugin ne survivra au redémarrage de Firefox qu'une fois signé** (`./plugin/sign.sh`, clés AMO à créer par l'utilisateur).
+  - **Lot de référence** (`docs/test-protocol.md`, carnet + Résultats) : 25 analyses sous `prompt_version 3f2cb3b3` / `docs_version 7f500522`, 22 offres, 14 cas du panel sur 15 (#9 abandonné). 25/25 succès, 0,87 $, run médian 118 s dont 64 % pour l'analyse entreprise (saturée 23/23). Fallback fetch, cache entité et page non-offre exercés pour la première fois. **La porte s'ouvre 1 fois sur 25** (chance médiane 3,50 contre le « 7.1 » du prompt). Variance sur entrée identique : total 11,5 à 26,0. L'unique lettre (Keyrus) tient le contrat sur six points vérifiés mot à mot.
+  - **Deux défauts de documents qui font baisser les notes** : un passage archivé d'un document personnel fait de l'anglais un motif de refus dans cinq analyses ; un champ de durée d'une fiche est lu comme une ancienneté globale (deux analyses).
+  - **Restructuration** : deux propositions contradictoires fusionnées dans `docs/proposition-structure.md` avec les arbitrages du jour. Constat vérifié dans le code : le rapport entreprise ne part que vers le vault, ni l'analyse ni les générateurs ne le reçoivent.
+  - **Délégation indisponible** : `~/.claude/scripts/delegate.sh` échoue au chargement de sa config (`ModuleNotFoundError: No module named 'yaml'` sous `python3`). Le correctif plugin a été fait directement.
+- Blocked: signature du plugin (clés AMO `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` à créer par l'utilisateur) ; délégation (PyYAML absent du `python3` système).
+- Next: **nouvelle session, lot 1** de `docs/proposition-structure.md`. Avant : réparer la délégation (`python3 -m pip install --user pyyaml`, ou faire lancer la config par `uv`) et lancer `/document` (docs stampées `34cab2f`, le plugin a changé depuis). Côté vault, hors projet : retirer le passage archivé du document envoyé, lever l'ambiguïté d'un champ de durée, remplir la colonne de verdicts du carnet du carnet (elle sert d'étalon au lot 2).
+
 
 ### 2026-10-21
 - Done: **Fiabilisation du workflow avant le lot, déplacement des prompts dans le vault, nettoyage du dépôt, et traitement des dix constats de `/code-review`.** 13 commits, suite 260 → 308 tests, ruff propre, arbre propre.

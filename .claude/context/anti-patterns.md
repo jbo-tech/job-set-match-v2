@@ -137,3 +137,15 @@ Erreurs rencontrées et comment les éviter. Ajoutés via `/retro`.
 **Solution** : placer un contrôle du plus spécifique au plus général, et écrire le test sur le cas limite où les deux s'appliquent (ici : texte vide **et** `stop_reason == "max_tokens"`).
 **Date** : 2026-10-21
 
+
+### Une archive dans un document de contexte est lue comme un fait du jour
+**Problem**: Cinq analyses refusent une offre sur un motif périmé, repris d'un passage archivé d'un document de contexte. Une analyse nomme même la source (« dans un passage archivé ») et la retient quand même.
+**Cause**: Tout ce qui est dans un document déclaré est envoyé au modèle, et un marquage « archivé » dans le texte ne l'empêche pas de s'en servir. Même effet avec un champ de métadonnées lu hors contexte (une durée de poste prise pour une ancienneté globale).
+**Solution**: Ne garder dans les documents envoyés que ce qui est vrai aujourd'hui ; déplacer les archives hors des fichiers déclarés. Écrire les durées et métadonnées de façon qu'elles ne puissent pas être lues comme un attribut global du candidat.
+**Date**: 2026-11-23
+
+### Un `| tail` masque le code de sortie d'une commande en arrière-plan
+**Problem**: La délégation a « réussi avec le code 0 » alors que `delegate.sh` avait planté au chargement de sa config.
+**Cause**: La commande était envoyée dans `| tail -25` ; le code rapporté est celui de `tail`.
+**Solution**: Lire la sortie avant de conclure, ou lancer avec `set -o pipefail` ; ne jamais filtrer par un pipe une commande dont on attend le code de sortie.
+**Date**: 2026-11-23

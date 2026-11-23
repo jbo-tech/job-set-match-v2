@@ -75,6 +75,7 @@ Quand pertinent, lire :
 - Carte du systeme : `docs/architecture.md`
 - Referentiel + drift : `docs/reference.md`
 - Protocole de test E2E + baseline mesuree : `docs/test-protocol.md`
+- Restructuration arbitree (dossier de candidature, ordre des lots) : `docs/proposition-structure.md`
 
 ## Fin de session
 Lancer `/retro` avant d'arreter pour mettre a jour les fichiers de contexte.
