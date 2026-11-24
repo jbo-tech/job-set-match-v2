@@ -135,12 +135,13 @@ async def _cli_main(
     content_path: str | None,
     *,
     refresh: bool = False,
+    generate: bool = False,
     temperature: float | None = None,
 ) -> None:
     """Mode CLI : exécute le pipeline sur une URL et un fichier texte local.
 
     Usage :
-        uv run python -m app.main https://example.com/offre [chemin/offre.txt] [--refresh] [--temperature 0.5]
+        uv run python -m app.main https://example.com/offre [chemin/offre.txt] [--refresh] [--generate] [--temperature 0.5]
         echo "contenu offre" | uv run python -m app.main https://example.com/offre
     """
     settings = get_settings()
@@ -192,7 +193,12 @@ async def _cli_main(
         sys.exit(1)
 
     request = AnalyzeRequest(
-        url=url, title="CLI test", content=content, refresh=refresh, origin="cli"
+        url=url,
+        title="CLI test",
+        content=content,
+        refresh=refresh,
+        force_generation=generate,
+        origin="cli",
     )
     try:
         response = await pipeline.run(request)
@@ -224,7 +230,7 @@ async def _cli_generate(slug: str) -> None:
 _USAGE = (
     "Usage : python -m app.main --serve [--reload]\n"
     '        python -m app.main generate "<slug>"\n'
-    "        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]"
+    "        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--generate] [--temperature 0.5]"
 )
 
 
@@ -240,7 +246,7 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
     Usage :
         python -m app.main --serve [--reload]
         python -m app.main generate "<slug>"
-        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]
+        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--generate] [--temperature 0.5]
     """
     if raw_args and raw_args[0] == "generate":
         # Sous-commande : un seul argument, le slug, et aucune option.
@@ -252,6 +258,7 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
     serve_flag = False
     reload_flag = False
     refresh_flag = False
+    generate_flag = False
     temperature_flag: float | None = None
     positional: list[str] = []
     i = 0
@@ -262,6 +269,8 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
             reload_flag = True
         elif raw_args[i] == "--refresh":
             refresh_flag = True
+        elif raw_args[i] == "--generate":
+            generate_flag = True
         elif raw_args[i] == "--temperature":
             if i + 1 >= len(raw_args):
                 _usage_error("--temperature attend une valeur numérique")
@@ -289,8 +298,10 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
                 file=sys.stderr,
             )
             sys.exit(1)
-        if refresh_flag or temperature_flag is not None:
-            _usage_error("--serve est incompatible avec --refresh et --temperature")
+        if refresh_flag or generate_flag or temperature_flag is not None:
+            _usage_error(
+                "--serve est incompatible avec --refresh, --generate et --temperature"
+            )
         server_config = get_app_config().server
         uvicorn.run(
             "app.main:app",
@@ -301,7 +312,7 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
     else:
         if len(positional) < 1:
             print(
-                "Usage : python -m app.main <URL> [chemin/offre.txt] [--refresh] [--temperature 0.5]",
+                "Usage : python -m app.main <URL> [chemin/offre.txt] [--refresh] [--generate] [--temperature 0.5]",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -309,7 +320,11 @@ def _parse_and_dispatch(raw_args: list[str]) -> None:
         content_arg = positional[1] if len(positional) > 1 else None
         asyncio.run(
             _cli_main(
-                url_arg, content_arg, refresh=refresh_flag, temperature=temperature_flag
+                url_arg,
+                content_arg,
+                refresh=refresh_flag,
+                generate=generate_flag,
+                temperature=temperature_flag,
             )
         )
 

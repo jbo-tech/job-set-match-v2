@@ -38,6 +38,10 @@ class AnalyzeRequest(BaseModel):
         default=False,
         description="True pour forcer la ré-analyse (bypass caches URL et entité)",
     )
+    force_generation: bool = Field(
+        default=False,
+        description="True pour produire lettre et outreach même si la porte du modèle est fermée",
+    )
     origin: Literal["plugin", "cli"] = Field(
         default="plugin",
         description="Origine du contenu fourni (journal de run) : extension ou mode CLI",
@@ -227,6 +231,8 @@ class AnalyzeResponse(BaseModel):
     cost_usd: float | None = None
     vault_path: str | None = None
     slug: str | None = None
+    letter_generated: bool | None = None
+    outreach_generated: bool | None = None
     error: str | None = None
 
 

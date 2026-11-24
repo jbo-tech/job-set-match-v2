@@ -129,6 +129,7 @@ class Pipeline:
             recorder.set(
                 action="analyze",
                 refresh=refresh,
+                force_generation=request.force_generation,
                 prompt_version=self.analysis_prompt_version,
                 generation_prompt_version=self.generation_prompt_version,
                 docs_version=self.doc_loader.fingerprint(),
@@ -189,30 +190,34 @@ class Pipeline:
             )
             recorder.set(company_context_chars=len(company_context or ""))
 
-            should_generate_letter = _should_generate_letter(
+            gate_passed = _should_generate_letter(
                 analysis, self.app_config.server.score_threshold
             )
+            # La demande humaine ouvre la génération sans changer la porte du modèle.
+            should_generate = gate_passed or request.force_generation
             logger.info(
                 "Décision : %s (chance=%s, generate_letter=%s)",
                 analysis.strategicRecommendations.shouldApply.decision,
                 analysis.strategicRecommendations.shouldApply.chanceRating,
-                should_generate_letter,
+                should_generate,
             )
 
             cover_letter = None
             outreach = None
-            if should_generate_letter:
+            if should_generate:
                 with recorder.stage("generation"):
                     cover_letter, outreach, generation_errors = await self._generate_all(
                         analysis, content, company_context
                     )
                 recorder.set(**generation_errors)
-            if should_generate_letter:
-                recorder.set(generation_reason="model_gate")
+            if should_generate:
+                recorder.set(
+                    generation_reason="model_gate" if gate_passed else "human_request"
+                )
             recorder.set(
                 letter_generated=cover_letter is not None,
                 outreach_generated=outreach is not None,
-                gate_passed=should_generate_letter,
+                gate_passed=gate_passed,
                 verbatim=_verbatim_report(analysis, outreach, content),
             )
 
@@ -254,6 +259,8 @@ class Pipeline:
                 cost_usd=run_cost,
                 vault_path=str(vault_path),
                 slug=ObsidianWriter.slug_from_path(vault_path),
+                letter_generated=cover_letter is not None,
+                outreach_generated=outreach is not None,
             )
 
         except AnalysisError as e:

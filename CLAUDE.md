@@ -14,8 +14,8 @@ cp config.example.yaml ~/.config/jobset-match/config.yaml   # config métier (ou
 uv run python -m app.main --serve [--reload] # dev server (host/port depuis config.yaml)
 uv run uvicorn app.main:app --reload --port 8010  # echappatoire : port force, config ignoree
 ./install.sh                                 # setup complet (idempotent)
-uv run pytest                                # tests (352 tests)
-uv run python -m app.main <URL> [fichier] [--refresh] [--temperature 0.5]  # mode CLI
+uv run pytest                                # tests (358 tests)
+uv run python -m app.main <URL> [fichier] [--refresh] [--generate] [--temperature 0.5]  # mode CLI
 uv run python -m app.main generate "<slug>"  # lettre + outreach depuis l'analyse persistée (sans réanalyse)
 uv run python scripts/runs_report.py         # agrège runs.jsonl (latence, coût, verbatim)
 uv run playwright install chromium           # setup Playwright (si bundle dispo ; sinon fallback chromium système)

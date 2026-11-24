@@ -71,6 +71,9 @@ cat offre.txt | uv run python -m app.main https://example.com/offre
 # Forcer la re-analyse (bypass caches)
 uv run python -m app.main https://example.com/offre offre.txt --refresh
 
+# Produire lettre et outreach meme si la decision du modele est NO-GO
+uv run python -m app.main https://example.com/offre offre.txt --generate
+
 # Override temperature pour la lettre de motivation
 uv run python -m app.main https://example.com/offre offre.txt --temperature 0.5
 

@@ -41,12 +41,13 @@ def _make_analysis(
     )
 
 
-def _make_request(refresh: bool = False) -> AnalyzeRequest:
+def _make_request(refresh: bool = False, force_generation: bool = False) -> AnalyzeRequest:
     return AnalyzeRequest(
         url="https://example.com/job/1",
         title="Test Job",
         content="x" * 300,
         refresh=refresh,
+        force_generation=force_generation,
     )
 
 
@@ -614,3 +615,40 @@ async def test_run_porte_ouverte_consigne_model_gate(pipeline, tmp_path):
     (record,) = _run_records(tmp_path)
     assert record["action"] == "analyze"
     assert record["generation_reason"] == "model_gate"
+
+
+async def test_run_force_generation_porte_fermee_ecrit_la_lettre(pipeline, tmp_path):
+    _arm_generators(pipeline)
+
+    response = await pipeline.run(_make_request(force_generation=True))
+
+    assert response.status == "success"
+    assert response.letter_generated is True
+    assert response.outreach_generated is True
+    assert list(pipeline.obsidian_writer.apps_dir.glob("*.lettre*.md"))
+    (record,) = _run_records(tmp_path)
+    assert record["gate_passed"] is False
+    assert record["generation_reason"] == "human_request"
+    assert record["force_generation"] is True
+
+
+async def test_run_force_generation_porte_ouverte_reste_model_gate(pipeline, tmp_path):
+    pipeline.offer_analyzer.analyze = AsyncMock(return_value=_make_analysis(decision=True))
+    _arm_generators(pipeline)
+
+    await pipeline.run(_make_request(force_generation=True))
+
+    (record,) = _run_records(tmp_path)
+    assert record["gate_passed"] is True
+    assert record["generation_reason"] == "model_gate"
+    assert record["force_generation"] is True
+
+
+async def test_run_porte_fermee_sans_force_ne_genere_pas(pipeline, tmp_path):
+    response = await pipeline.run(_make_request())
+
+    assert response.letter_generated is False
+    assert not list(pipeline.obsidian_writer.apps_dir.glob("*.lettre*.md"))
+    (record,) = _run_records(tmp_path)
+    assert "generation_reason" not in record
+    assert record["force_generation"] is False
