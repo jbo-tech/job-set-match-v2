@@ -13,6 +13,14 @@
     <main>
       <button id="analyze-btn" type="button">Analyser cette offre</button>
 
+      <div class="options">
+        <label><input type="checkbox" id="opt-refresh" /> Forcer la ré-analyse</label>
+        <label>
+          <input type="checkbox" id="opt-force-generation" /> Produire les
+          documents même si NO-GO
+        </label>
+      </div>
+
       <section id="status" class="status idle">
         <p class="status-message">Prêt à analyser la page courante.</p>
       </section>

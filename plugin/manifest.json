@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Set & Match",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Analyse une offre d'emploi ouverte dans Firefox via le backend local.",
   "browser_specific_settings": {
     "gecko": {

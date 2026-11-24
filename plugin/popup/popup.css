@@ -94,6 +94,19 @@ button:disabled {
   display: none;
 }
 
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .result p {
   margin: 4px 0;
   font-size: 12px;

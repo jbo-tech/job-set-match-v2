@@ -89,7 +89,7 @@ async function extractActiveTab() {
 // Appel backend
 // -----------------------------------------------------------------------------
 
-async function postAnalyze(payload, token, refresh) {
+async function postAnalyze(payload, token, refresh, forceGeneration) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const baseUrl = await getBackendUrl();
@@ -107,6 +107,7 @@ async function postAnalyze(payload, token, refresh) {
         content: payload.content,
         needs_fetch: payload.needsFetch,
         refresh,
+        force_generation: forceGeneration,
       }),
       signal: controller.signal,
     });
@@ -195,7 +196,7 @@ async function runGenerate(slug) {
 // Pipeline complet appelé par le popup
 // -----------------------------------------------------------------------------
 
-async function runAnalysis(refresh = false) {
+async function runAnalysis(refresh = false, forceGeneration = false) {
   const token = await getAuthToken();
   if (!token) {
     return {
@@ -206,7 +207,7 @@ async function runAnalysis(refresh = false) {
 
   try {
     const extracted = await extractActiveTab();
-    return await postAnalyze(extracted, token, refresh);
+    return await postAnalyze(extracted, token, refresh, forceGeneration);
   } catch (err) {
     return { status: "error", error: String(err.message || err) };
   }
@@ -218,7 +219,7 @@ async function runAnalysis(refresh = false) {
 
 browser.runtime.onMessage.addListener((message) => {
   if (message && message.type === "analyze") {
-    return runAnalysis(Boolean(message.refresh));
+    return runAnalysis(Boolean(message.refresh), Boolean(message.forceGeneration));
   }
   if (message && message.type === "generate") {
     return runGenerate(message.slug);

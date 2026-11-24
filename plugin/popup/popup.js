@@ -10,6 +10,8 @@
 const analyzeBtn = document.getElementById("analyze-btn");
 const reanalyzeBtn = document.getElementById("reanalyze-btn");
 const generateBtn = document.getElementById("generate-btn");
+const optRefresh = document.getElementById("opt-refresh");
+const optForceGeneration = document.getElementById("opt-force-generation");
 const statusBox = document.getElementById("status");
 const statusMsg = statusBox.querySelector(".status-message");
 const resultBox = document.getElementById("result");
@@ -77,8 +79,8 @@ function hideGenerate() {
 // si l'envoi rejette (page d'événement arrêtée, pas encore réveillée). La
 // reprise ne porte que sur l'envoi du message, donc avant tout POST : jamais
 // de boucle, le pipeline backend n'est pas idempotent côté coût.
-async function sendAnalyzeMessage(refresh) {
-  const message = { type: "analyze", refresh };
+async function sendAnalyzeMessage(refresh, forceGeneration) {
+  const message = { type: "analyze", refresh, forceGeneration };
   try {
     return await browser.runtime.sendMessage(message);
   } catch {
@@ -87,8 +89,9 @@ async function sendAnalyzeMessage(refresh) {
   }
 }
 
-// `refresh=true` force la ré-analyse côté backend (bypass de l'anti-doublon),
-// déclenché par le bouton "Ré-analyser quand même".
+// `refresh=true` force la ré-analyse côté backend (bypass de l'anti-doublon) :
+// case "Forcer la ré-analyse" ou bouton "Ré-analyser quand même". La case
+// "Produire les documents même si NO-GO" est lue à chaque envoi.
 async function handleAnalyze(refresh = false) {
   analyzeBtn.disabled = true;
   hideResult();
@@ -98,7 +101,7 @@ async function handleAnalyze(refresh = false) {
   setStatus("loading", "Analyse en cours (peut prendre 30–60s)…");
 
   try {
-    const response = await sendAnalyzeMessage(refresh);
+    const response = await sendAnalyzeMessage(refresh, optForceGeneration.checked);
 
     if (!response) {
       setStatus("error", "Pas de réponse du service worker");
@@ -106,10 +109,18 @@ async function handleAnalyze(refresh = false) {
     }
 
     if (response.status === "success") {
-      setStatus("success", "Analyse terminée — dossier créé.");
+      const documentsProduced =
+        response.letter_generated === true ||
+        response.outreach_generated === true;
+      setStatus(
+        "success",
+        documentsProduced
+          ? "Analyse terminée — documents produits."
+          : "Analyse terminée — dossier créé."
+      );
       showResult(response);
-      // NO-GO : les documents ne sont pas générés, on propose de les forcer.
-      if (response.decision === false && response.slug) {
+      // NO-GO sans document produit : on propose de les forcer.
+      if (response.decision === false && !documentsProduced && response.slug) {
         currentSlug = response.slug;
         showGenerate();
       }
@@ -235,7 +246,7 @@ async function saveSettings() {
 
 // Wrappers explicites : addEventListener passe l'objet Event en 1er argument,
 // qui serait interprété comme `refresh` truthy si on branchait handleAnalyze nu.
-analyzeBtn.addEventListener("click", () => handleAnalyze(false));
+analyzeBtn.addEventListener("click", () => handleAnalyze(optRefresh.checked));
 reanalyzeBtn.addEventListener("click", () => handleAnalyze(true));
 generateBtn.addEventListener("click", handleGenerate);
 saveSettingsBtn.addEventListener("click", saveSettings);
