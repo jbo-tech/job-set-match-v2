@@ -149,3 +149,15 @@ Erreurs rencontrées et comment les éviter. Ajoutés via `/retro`.
 **Cause**: La commande était envoyée dans `| tail -25` ; le code rapporté est celui de `tail`.
 **Solution**: Lire la sortie avant de conclure, ou lancer avec `set -o pipefail` ; ne jamais filtrer par un pipe une commande dont on attend le code de sortie.
 **Date**: 2026-11-23
+
+### Un worktree d'agent part de `origin/HEAD`, pas du master local
+**Problème** : quatre agents sur cinq ont travaillé sur `fe0ae6b`. L'un a recréé une fonction qui existait déjà (`DocumentLoader.fingerprint`), un autre a trouvé le manifeste en 0.1.0.
+**Cause** : la création du worktree s'appuie sur la branche distante, et le master local n'était pas poussé.
+**Solution** : pousser master avant de déléguer. À défaut, ouvrir chaque brief par `git rebase master` et un contrôle de `git log -1`, et vérifier `git merge-base` à la relecture.
+**Date** : 2026-11-24
+
+### Un agent commite des fichiers hors de sa tâche
+**Problème** : un commit de T2 contenait cinq copies de `app/llm/*.py` à la racine du dépôt, absentes du rapport de l'agent.
+**Cause** : un ajout global (`git add -A` ou équivalent) sans relecture de `git status`.
+**Solution** : relire `git diff master...branche --stat` avant toute fusion ; dans les briefs, exiger un staging par chemin.
+**Date** : 2026-11-24

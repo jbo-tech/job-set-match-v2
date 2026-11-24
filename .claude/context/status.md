@@ -4,9 +4,22 @@
 Outil personnel de recherche d'emploi : capture d'offre depuis Firefox → analyse (offre + entreprise + profil) → dossier dans le vault Obsidian → suivi de la candidature dans Obsidian Bases. **Direction arbitrée le 2026-11-23** : passer d'un pipeline organisé autour du run à un dossier de candidature piloté depuis Obsidian, où le modèle recommande et l'utilisateur décide. Référence unique : `docs/proposition-structure.md`.
 
 ## Focus actuel
-**Lot 1 de `docs/proposition-structure.md`, dans une nouvelle session** : traiter l'angle mort (générer lettre et outreach contre l'avis du modèle) sur le format actuel. Persister le JSON de `AnalysisResult`, injecter la fiche entreprise dans les deux générateurs, commande `generate <slug>` + endpoint, `generation_reason` dans `runs.jsonl`, bouton plugin sur un NO-GO. Le lot 0 tient en parallèle : l'utilisateur ajuste les prompts sur les analyses du lot d'octobre, aucune modification fonctionnelle de l'analyse pendant ce temps.
+**Lot 1 de `docs/proposition-structure.md` livré côté code (2026-11-24).** Reste à l'utilisateur : signer et tester le plugin 0.1.3 sur une offre NO-GO, faire le test Bases avec `docs/fixtures/bases-test/`, remplir la colonne de verdicts du carnet (elle débloque le lot 2). Les lots 3 et 4 démarrent ensuite, chacun avec son propre /decompose ; pas de régénération des fiches entreprise avant le lot 2.
 
 ## Log
+
+### 2026-11-24
+- Done: **Lot 1 livré.** /scope puis /decompose de la restructuration, exécution par agents `builder` en worktree, chaque diff relu et fusionné. 7 commits (70a2b7a → 3ad96c5), suite 308 → 352 tests, ruff propre.
+  - **Arbitrages** : la référence du lot 2 est le lot d'octobre ; aucun ajustement de prompt avant la mesure ; ordre lot 1 → colonne de verdicts du carnet → lot 2 ; hors lot 2, les lots avancent en parallèle sous réserve des conflits de fichiers ; noms préfixés par le slug confirmés. Repliés dans la note (section « Arbitrages du 2026-11-24 »).
+  - **T1** : `{slug}.analyse[.vN].json` (`PersistedAnalysis`, strict jusque dans les modèles imbriqués grâce à un validateur wrap ; `AnalysisResult` reste permissif pour la sortie du modèle) ; `read_analysis` et `read_company_report` ; `slug` dans `AnalyzeResponse`, y compris en déduplication.
+  - **T2** : la fiche entreprise est transmise à la lettre et à l'outreach dans le message user (pas dans le prompt système, le cache est préservé), y compris quand elle vient du vault. Avant, `company_report` valait `None` si la fiche existait. `company_context_chars` est ajouté au journal.
+  - **T3** : `Pipeline.generate(slug)`, CLI `generate "<slug>"`, `POST /generate` (corps `{"slug"}` strict, même authentification et même sémaphore). Aucun appel à `OfferAnalyzer` ni à `CompanyAnalyzer` ; une lettre existante est versionnée. `action` et `generation_reason` (`model_gate | human_request`) au journal ; `runs_report.py` sort les lignes `generate` des agrégats d'analyse. Le critère du lot 1 est prouvé par test, pas encore sur un run réel.
+  - **T4** : bouton « Générer les documents quand même » dans le plugin après un NO-GO, version 0.1.3, non signée.
+  - **T5/T6** : note alignée ; fixture `docs/fixtures/bases-test/` (`Suivi.base` identique au §7.2, deux candidatures, des annexes qui ne doivent pas apparaître).
+  - **Défaut de fabrique, cause trouvée** : les worktrees partent de `origin/HEAD` (`fe0ae6b`), alors que le master local a des dizaines de commits non poussés. Quatre branches sur cinq sont parties périmées ; elles ont été recalées par `git rebase master` (deux conflits mécaniques sur T1, un sur la version du manifeste). T2 avait en plus commité cinq copies de `app/llm/*.py` à la racine, retirées avant fusion. Cf. anti-patterns du jour.
+  - **PyYAML installé** : `/delegate` est de nouveau utilisable (pas encore exercé).
+- Blocked: rien côté code. Le push de master vers origin attend l'accord de l'utilisateur.
+- Next: côté utilisateur, signer et tester le plugin 0.1.3, faire le test Bases, remplir la colonne de verdicts du carnet. Puis lot 2 (mesure) et /decompose du lot 3. Les analyses d'octobre n'ont pas de JSON : pour elles, `generate` exige une réanalyse `--refresh` (coût d'un run, nouvelle note).
 
 ### 2026-11-23 (couvre 2026-10-22 → 2026-11-23)
 - Done: **Lot de référence exécuté et lu, documents du vault alignés, style des lettres délégué, deux propositions de restructuration fusionnées et arbitrées, plugin rendu signable.**

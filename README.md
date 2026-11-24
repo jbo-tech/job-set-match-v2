@@ -73,7 +73,12 @@ uv run python -m app.main https://example.com/offre offre.txt --refresh
 
 # Override temperature pour la lettre de motivation
 uv run python -m app.main https://example.com/offre offre.txt --temperature 0.5
+
+# Generer lettre et outreach depuis une analyse deja faite
+uv run python -m app.main generate "<slug>"
 ```
+
+`generate` produit la lettre et l'outreach depuis l'analyse persistee (`{slug}.analyse.json`), quelle que soit la decision du modele. Les analyses anterieures au 2026-11-24 n'ont pas de JSON et demandent une reanalyse `--refresh`.
 
 ### Plugin Firefox
 
@@ -87,6 +92,8 @@ Aucun acces large aux pages ni a l'historique.
 2. "Charger un module temporaire" → selectionner `plugin/manifest.json`
 3. Cliquer l'icone → Parametres → renseigner l'URL backend et le token
 4. Naviguer sur une offre d'emploi → cliquer "Analyser cette offre"
+
+Apres un NO-GO, le bouton « Generer les documents quand meme » appelle `POST /generate` et produit la lettre et l'outreach malgre l'avis du modele.
 
 **Voie permanente (extension signee)**
 
@@ -243,7 +250,7 @@ Toute cle inconnue dans `config.yaml` fait desormais echouer le demarrage
 ```
 app/                          # Backend FastAPI + logique metier
   config.py                   # Pydantic Settings — charge .env (secrets) et config.yaml (métier)
-  main.py                     # Point d'entree FastAPI (/analyze, /health) + mode CLI
+  main.py                     # Point d'entree FastAPI (/analyze, POST /generate, /health) + mode CLI
   models.py                   # Schemas Pydantic — contrats partages (request, response, analyse)
   pipeline.py                 # Orchestrateur central — enchaine les etapes d'analyse
   vault_layout.py             # Parse section vault de config.yaml — structure du vault Obsidian
@@ -328,6 +335,7 @@ URL + contenu (plugin ou CLI)
   └─ Ecriture vault Obsidian
        ├─ {slug}.offre.md      (contenu brut + frontmatter)
        ├─ {slug}.analyse.md    (scoring + recommandations)
+       ├─ {slug}.analyse.json  (analyse persistee, relue par generate)
        ├─ {slug}.lettre.md     (lettre + accroche LinkedIn + email intro + suggestions CV)
        ├─ {slug}.pdf           (si capture reussie)
        └─ 02_Companies/{entreprise}.md (si nouvelle)

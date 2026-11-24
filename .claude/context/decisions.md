@@ -303,3 +303,25 @@ Décisions techniques et leur contexte. Ajoutés via `/retro`.
 **Contexte** : un module chargé depuis `about:debugging` disparaît à chaque redémarrage, et Firefox stable refuse un `.xpi` non signé.
 **Alternatives considérées** : Firefox Developer Edition avec `xpinstall.signatures.required=false` (écarté : changer de navigateur pour un outil).
 **Date** : 2026-11-23
+
+### Lot 1 : le JSON d'analyse embarque le texte de l'offre
+**Décision** : `PersistedAnalysis` contient `offer_content`.
+**Contexte** : `.offre.md` est éditable dans Obsidian et peut être reformaté par le Linter, ce n'est donc pas une source fiable pour la machine.
+**Alternatives considérées** : relire le corps de `.offre.md` (écarté pour la raison ci-dessus).
+**Coût** : jusqu'à 50 ko dupliqués par analyse.
+**Date** : 2026-11-24
+
+### Lot 1 : la fiche entreprise va dans le message user des générateurs
+**Décision** : la fiche est ajoutée sous une section `## Fiche entreprise` du message user, jamais dans le prompt système. Sans fiche, le message reste identique à l'octet près.
+**Contexte** : le préfixe système est partagé et mis en cache entre la lettre et l'outreach ; y placer la fiche casserait ce cache.
+**Date** : 2026-11-24
+
+### Lot 1 : `POST /generate` reçoit le slug dans le corps
+**Décision** : corps strict `{"slug": ...}` ; le confinement au vault est assuré par `ensure_within` dans `read_analysis`.
+**Contexte** : le slug contient des espaces et des accents, ce qui se prête mal à un segment d'URL. L'endpoint est provisoire : il sera remplacé par `/applications/{application_id}/documents` au lot 5.
+**Date** : 2026-11-24
+
+### Les générations à la demande sortent des agrégats d'analyse
+**Décision** : le journal porte `action`, et `runs_report.py` compte à part les lignes `generate`. Une ligne sans `action` est une analyse.
+**Contexte** : ces lignes n'ont ni scores ni étapes d'analyse ; les mêler aux analyses fausserait la mesure de la porte.
+**Date** : 2026-11-24
