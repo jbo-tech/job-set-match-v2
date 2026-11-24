@@ -435,7 +435,8 @@ views:
   - type: table
     name: À examiner
     filters:
-      - 'status == "to_review"'
+      and:
+        - 'status == "to_review"'
     order:
       - entreprise
       - poste
@@ -446,8 +447,9 @@ views:
   - type: table
     name: À préparer
     filters:
-      - 'decision_humaine == "apply"'
-      - 'status == "to_prepare"'
+      and:
+        - 'decision_humaine == "apply"'
+        - 'status == "to_prepare"'
     order:
       - entreprise
       - poste
@@ -457,8 +459,9 @@ views:
   - type: table
     name: Relances
     filters:
-      - 'next_action_at && next_action_at <= today()'
-      - 'status != "closed"'
+      and:
+        - 'next_action_at && next_action_at <= today()'
+        - 'status != "closed"'
     order:
       - next_action_at
       - entreprise
@@ -468,7 +471,8 @@ views:
   - type: table
     name: Divergences
     filters:
-      - '(decision_modele == false && decision_humaine == "apply") || (decision_modele == true && decision_humaine == "skip")'
+      and:
+        - '(decision_modele == false && decision_humaine == "apply") || (decision_modele == true && decision_humaine == "skip")'
     order:
       - entreprise
       - poste
@@ -476,6 +480,8 @@ views:
       - decision_humaine
       - score_chance
 ```
+
+Dans une vue comme au niveau global, `filters` prend une seule clé (`and`, `or` ou `not`) ou une seule expression ; une liste nue est refusée par Obsidian.
 
 `file.folder` est conservé dans la vue générale pour distinguer et diagnostiquer les
 dossiers. Les autres vues privilégient `entreprise` et `poste`.
