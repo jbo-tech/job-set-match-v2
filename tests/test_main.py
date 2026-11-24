@@ -42,15 +42,36 @@ def test_reload_alone_is_ignored_in_analysis_mode(monkeypatch):
     """Sans --serve, --reload est ignoré : le mode analyse démarre normalement."""
     called_with = {}
 
-    async def fake_cli_main(url, content_path, *, refresh=False, temperature=None):
+    async def fake_cli_main(
+        url, content_path, *, refresh=False, generate=False, temperature=None
+    ):
         called_with["url"] = url
         called_with["refresh"] = refresh
+        called_with["generate"] = generate
 
     monkeypatch.setattr(app_main, "_cli_main", fake_cli_main)
 
     app_main._parse_and_dispatch(["--reload", "https://example.com/job"])
 
-    assert called_with == {"url": "https://example.com/job", "refresh": False}
+    assert called_with == {
+        "url": "https://example.com/job",
+        "refresh": False,
+        "generate": False,
+    }
+
+
+def test_generate_flag_is_passed_to_cli_main(monkeypatch):
+    """--generate dans le mode analyse force la génération des documents."""
+    called_with = {}
+
+    async def fake_cli_main(url, content_path, **kwargs):
+        called_with.update(kwargs)
+
+    monkeypatch.setattr(app_main, "_cli_main", fake_cli_main)
+
+    app_main._parse_and_dispatch(["https://example.com/job", "--generate"])
+
+    assert called_with["generate"] is True
 
 
 def test_serve_with_positional_argument_exits_with_error(capsys):
@@ -199,6 +220,8 @@ def test_cli_main_ferme_le_fetcher(monkeypatch, tmp_path, app_config, run_raises
         (["https://x", "--temperature"], "--temperature"),
         (["https://x", "--temperature", "abc"], "abc"),
         (["--serve", "--refresh"], "--serve"),
+        (["--serve", "--generate"], "--serve"),
+        (["https://x", "--generat"], "--generat"),
         (["--serve", "--temperature", "0.5"], "--serve"),
     ],
 )
