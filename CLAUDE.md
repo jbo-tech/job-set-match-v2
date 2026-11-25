@@ -14,7 +14,7 @@ cp config.example.yaml ~/.config/jobset-match/config.yaml   # config métier (ou
 uv run python -m app.main --serve [--reload] # dev server (host/port depuis config.yaml)
 uv run uvicorn app.main:app --reload --port 8010  # echappatoire : port force, config ignoree
 ./install.sh                                 # setup complet (idempotent)
-uv run pytest                                # tests (394 tests)
+uv run pytest                                # tests (425 tests)
 uv run python -m app.main <URL> [fichier] [--refresh] [--generate] [--temperature 0.5]  # mode CLI
 uv run python -m app.main generate "<slug>"  # lettre + outreach depuis l'analyse persistée (sans réanalyse)
 uv run python scripts/runs_report.py         # agrège runs.jsonl (latence, coût, verbatim)
@@ -51,6 +51,7 @@ app/               # backend FastAPI + logique metier
   models.py        # schemas Pydantic (request/response/analysis)
   pipeline.py      # orchestrateur central
   vault_layout.py  # parse section vault de config.yaml (Pydantic)
+  application_layout.py # chemins du dossier de candidature + lecture/écriture de Candidature.md
   llm/             # abstraction multi-provider (protocol, anthropic_client,
                    # openai_client, factory)
   middleware/       # auth token
@@ -59,7 +60,7 @@ app/               # backend FastAPI + logique metier
   services/        # offer_analyzer, offer_extractor, company_analyzer, cover_letter, outreach_generator,
                    # content_fetcher, document_loader, obsidian_writer, brave_search,
                    # prompt_loader
-  utils/           # dedup, paths (vault_slug + ensure_within), token_logger, pricing,
+  utils/           # dedup, ids (application/révision/empreinte entreprise), paths (vault_slug + ensure_within), token_logger, pricing,
                    # run_log (durées par étape → runs.jsonl), verbatim (check déterministe)
 scripts/           # runs_report.py (agrégation du journal de run), measure_company_context.py (mesure du lot 2)
 plugin/            # extension Firefox (manifest.json, extract.js, popup, service_worker)
