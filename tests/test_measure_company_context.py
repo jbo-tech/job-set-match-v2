@@ -124,7 +124,7 @@ def test_script_writes_report_and_leaves_vault_and_runs_untouched(
     )
     pipeline = Pipeline(settings, app_config)
 
-    # Un vault réaliste : offre + analyse persistées, fiche entreprise.
+    # Vault d'octobre : `.offre.md` + fiche, sans `.analyse.json` (antérieur à sa persistance).
     writer = ObsidianWriter(app_config.vault)
     analysis = AnalysisResult(
         jobSummary=JobSummary(
@@ -147,17 +147,30 @@ def test_script_writes_report_and_leaves_vault_and_runs_untouched(
         company_report="# Acme\n\nFiche entreprise.",
         offer_date=date(2026, 10, 20),
     )
+    for json_file in writer.apps_dir.glob("*.analyse*.json"):
+        json_file.unlink()
+    assert not list(writer.apps_dir.glob("*.json"))
     runs = tmp_path / "lot-runs.jsonl"
     rows = [
         {
-            "lot": "baseline-2026-10",
+            "prompt_version": "3f2cb3b3",
             "status": "success",
             "company_name": "Acme",
             "url": "https://x.test/1",
             "vault_path": str(vault_path),
         },
-        {"lot": "autre", "status": "success", "vault_path": "/ailleurs/Z.analyse.md"},
-        {"lot": "baseline-2026-10", "status": "error"},
+        {
+            "prompt_version": "autre",
+            "status": "success",
+            "vault_path": "/ailleurs/Z.analyse.md",
+        },
+        {
+            "prompt_version": "3f2cb3b3",
+            "action": "generate",
+            "status": "success",
+            "vault_path": "/ailleurs/G.analyse.md",
+        },
+        {"prompt_version": "3f2cb3b3", "status": "error"},
     ]
     runs.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
 
@@ -178,16 +191,44 @@ def test_script_writes_report_and_leaves_vault_and_runs_untouched(
     # Deux appels : le second porte la fiche, le premier non.
     sent = [c.kwargs["messages"][0]["content"] for c in client.complete.call_args_list]
     assert sum("## Fiche entreprise" in m for m in sent) == 1
+    # Le contenu rejoué est l'offre d'origine : ni frontmatter ni en-têtes.
+    assert all("Contenu de l'offre :\nTexte de l'offre\n\n" in m for m in sent)
     assert _snapshot(app_config.vault.vault_root) == vault_before
     assert runs.read_bytes() == runs_before
     assert not (tmp_path / "runs.jsonl").exists()
 
 
-def test_script_fails_loudly_when_lot_is_empty(tmp_path):
+def test_load_rows_selects_by_prompt_version_and_ignores_generate(tmp_path):
     runs = tmp_path / "r.jsonl"
-    runs.write_text(json.dumps({"lot": "autre", "status": "success"}) + "\n")
+    rows = [
+        {"prompt_version": "v1", "status": "success", "vault_path": "/a/A.analyse.md"},
+        {"prompt_version": "v1", "status": "success", "vault_path": "/a/A.analyse.md"},
+        {
+            "prompt_version": "v1",
+            "action": "analyze",
+            "status": "success",
+            "vault_path": "/a/B.analyse.md",
+        },
+        {
+            "prompt_version": "v1",
+            "action": "generate",
+            "status": "success",
+            "vault_path": "/a/C.analyse.md",
+        },
+        {"prompt_version": "v2", "status": "success", "vault_path": "/a/D.analyse.md"},
+    ]
+    runs.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+
+    result = measure.load_lot_rows(runs, "v1")
+
+    assert [r["slug"] for r in result] == ["A", "B"]
+
+
+def test_script_fails_loudly_when_selection_is_empty(tmp_path):
+    runs = tmp_path / "r.jsonl"
+    runs.write_text(json.dumps({"prompt_version": "autre", "status": "success"}) + "\n")
 
     with pytest.raises(SystemExit) as exc:
-        measure.load_lot_rows(runs, "baseline-2026-10")
+        measure.load_lot_rows(runs, "3f2cb3b3")
 
-    assert "baseline-2026-10" in str(exc.value)
+    assert "3f2cb3b3" in str(exc.value)

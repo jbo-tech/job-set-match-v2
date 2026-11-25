@@ -3,12 +3,13 @@
 Usage :
     uv run python scripts/measure_company_context.py --out DIR \
         [--limit N] [--concurrency N] [--letters slug1,slug2] \
-        [--runs runs.jsonl] [--lot baseline-2026-10]
+        [--runs runs.jsonl] [--prompt-version 3f2cb3b3]
 
-Rejoue l'analyse des offres d'un lot de référence deux fois, sans puis avec la
+Rejoue l'analyse des offres du lot d'octobre (identifié par `prompt_version`)
+deux fois, sans puis avec la
 fiche entreprise, et écrit un rapport comparatif. Rien n'est écrit dans le
-vault ni dans runs.jsonl : le vault n'est lu que par `read_analysis` et
-`read_company_report`, et `RunRecorder` n'est pas utilisé.
+vault ni dans runs.jsonl : le vault n'est lu que (`.analyse.json` ou
+`.offre.md`, fiche entreprise), et `RunRecorder` n'est pas utilisé.
 """
 
 import argparse
@@ -21,11 +22,11 @@ from pathlib import Path
 from app.config import get_app_config, get_settings
 from app.models import AnalysisResult
 from app.pipeline import Pipeline
-from app.services.obsidian_writer import ObsidianWriter
+from app.services.obsidian_writer import _FRONTMATTER_RE, ObsidianWriter
 from app.utils.token_logger import get_stats
 
 DEFAULT_RUNS = Path(__file__).resolve().parent.parent / "runs.jsonl"
-DEFAULT_LOT = "baseline-2026-10"
+DEFAULT_PROMPT_VERSION = "3f2cb3b3"
 
 
 @dataclass
@@ -42,8 +43,12 @@ class OfferCase:
     error: str | None = None
 
 
-def load_lot_rows(runs_path: Path, lot: str) -> list[dict]:
-    """Lignes réussies du lot, dédoublonnées par slug (la dernière l'emporte)."""
+def load_lot_rows(runs_path: Path, prompt_version: str) -> list[dict]:
+    """Lignes d'analyse réussies du lot, dédoublonnées par slug (la dernière l'emporte).
+
+    Le lot est identifié par `prompt_version`. Une ligne sans clé `action`
+    (journal ancien) est une analyse ; les lignes `generate` sont exclues.
+    """
     if not runs_path.exists():
         sys.exit(f"Journal introuvable : {runs_path}")
     by_slug: dict[str, dict] = {}
@@ -55,14 +60,52 @@ def load_lot_rows(runs_path: Path, lot: str) -> list[dict]:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if row.get("lot") != lot or row.get("status") != "success":
+        if row.get("prompt_version") != prompt_version:
+            continue
+        if row.get("status") != "success" or row.get("action") == "generate":
             continue
         if not row.get("vault_path"):
             continue
         by_slug[ObsidianWriter.slug_from_path(Path(row["vault_path"]))] = row
     if not by_slug:
-        sys.exit(f"Aucune ligne réussie pour le lot « {lot} » dans {runs_path}")
+        sys.exit(
+            f"Aucune ligne réussie pour prompt_version « {prompt_version} » "
+            f"dans {runs_path}"
+        )
     return [{**row, "slug": slug} for slug, row in by_slug.items()]
+
+
+def strip_offre_header(body: str) -> str:
+    """Retire les deux en-têtes que `_write_offre_md` ajoute avant l'offre.
+
+    Forme écrite : `# [{société}] {poste}`, ligne vide, `{lien} — {lieu}`,
+    ligne vide. Si le corps n'a pas cette forme, il est rendu tel quel.
+    """
+    lines = body.split("\n")
+    if (
+        len(lines) >= 4
+        and lines[0].startswith("# [")
+        and lines[1] == ""
+        and lines[2].startswith("[[")
+        and " — " in lines[2]
+        and lines[3] == ""
+    ):
+        return "\n".join(lines[4:])
+    return body
+
+
+def read_offer(writer: ObsidianWriter, slug: str, row: dict) -> tuple[str, str]:
+    """Retourne (url, contenu de l'offre) ; `.analyse.json` d'abord, `.offre.md` sinon."""
+    try:
+        persisted = writer.read_analysis(slug)
+        return persisted.url, persisted.offer_content
+    except Exception:  # pas de JSON (lot antérieur à sa persistance) : repli
+        pass
+    path = writer.apps_dir / f"{slug}.offre.md"
+    text = path.read_text(encoding="utf-8")  # absent : l'appelant le signale
+    match = _FRONTMATTER_RE.match(text)
+    body = text[match.end() :].lstrip("\n") if match else text
+    return row.get("url", ""), strip_offre_header(body)
 
 
 def build_cases(rows: list[dict], writer: ObsidianWriter) -> list[OfferCase]:
@@ -72,10 +115,8 @@ def build_cases(rows: list[dict], writer: ObsidianWriter) -> list[OfferCase]:
         slug = row["slug"]
         company = row.get("company_name") or ""
         try:
-            persisted = writer.read_analysis(slug)
-        except (
-            Exception
-        ) as e:  # offre illisible : signalée dans le rapport, pas masquée
+            url, content = read_offer(writer, slug, row)
+        except Exception as e:  # offre illisible : signalée dans le rapport
             cases.append(
                 OfferCase(
                     slug,
@@ -88,9 +129,7 @@ def build_cases(rows: list[dict], writer: ObsidianWriter) -> list[OfferCase]:
             )
             continue
         fiche = writer.read_company_report(company) if company else None
-        cases.append(
-            OfferCase(slug, company, persisted.url, persisted.offer_content, fiche)
-        )
+        cases.append(OfferCase(slug, company, url, content, fiche))
     return cases
 
 
@@ -132,10 +171,12 @@ def _flipped(case: OfferCase) -> bool:
     )
 
 
-def render_report(cases: list[OfferCase], total_cost: float, lot: str) -> str:
+def render_report(
+    cases: list[OfferCase], total_cost: float, prompt_version: str
+) -> str:
     """Tableau comparatif, une ligne par offre."""
     lines = [
-        f"# Fiche entreprise dans l'analyse : lot {lot}",
+        f"# Fiche entreprise dans l'analyse : prompt_version {prompt_version}",
         "",
         "| Slug | Entreprise | Fiche (car.) | Décision sans / avec | Scores sans / avec | Flip |",
         "|---|---|---|---|---|---|",
@@ -207,7 +248,7 @@ async def measure(pipeline: Pipeline, args: argparse.Namespace) -> None:
     writer = pipeline.obsidian_writer
     if not writer.apps_dir.exists():
         sys.exit(f"Dossier des candidatures introuvable : {writer.apps_dir}")
-    rows = load_lot_rows(args.runs, args.lot)
+    rows = load_lot_rows(args.runs, args.prompt_version)
     if args.limit:
         rows = rows[: args.limit]
     cases = build_cases(rows, writer)
@@ -235,7 +276,7 @@ async def measure(pipeline: Pipeline, args: argparse.Namespace) -> None:
 
     total_cost = get_stats().cost_usd - cost_before
     (args.out / "report.md").write_text(
-        render_report(cases, total_cost, args.lot), encoding="utf-8"
+        render_report(cases, total_cost, args.prompt_version), encoding="utf-8"
     )
     print(f"Rapport : {args.out / 'report.md'}")
 
@@ -252,7 +293,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="slugs pour lesquels générer les lettres",
     )
     parser.add_argument("--runs", type=Path, default=DEFAULT_RUNS)
-    parser.add_argument("--lot", default=DEFAULT_LOT)
+    parser.add_argument("--prompt-version", default=DEFAULT_PROMPT_VERSION)
     args = parser.parse_args(argv)
     if args.concurrency < 1:
         parser.error("--concurrency doit être >= 1")
