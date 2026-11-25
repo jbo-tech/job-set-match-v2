@@ -11,6 +11,7 @@ from app.services.content_fetcher import (
     ContentFetcher,
     _extract_main_text,
     _guard_route,
+    _make_html_guard,
     _validate_url,
 )
 
@@ -547,3 +548,192 @@ async def test_close_when_no_browser():
     await fetcher.close()
     assert fetcher._browser is None
     assert fetcher._playwright is None
+# ------------------------------------------- capture_pdf : rendu depuis le HTML de l'onglet
+
+
+class _HtmlPage(_FakePage):
+    """Page factice qui enregistre `set_content` (le chemin HTML n'appelle jamais goto)."""
+
+    def __init__(self):
+        super().__init__()
+        self.set_content_calls: list[dict] = []
+
+    async def set_content(self, html, **kwargs):
+        self.set_content_calls.append({"html": html, **kwargs})
+
+
+class _HtmlContext(_FakeContext):
+    def __init__(self, page):
+        super().__init__(page)
+        self.route_handler = None
+
+    async def route(self, pattern, handler):
+        self.route_handler = handler
+
+
+class _HtmlBrowser:
+    def __init__(self, context):
+        self._context = context
+        self.context_kwargs: dict = {}
+
+    async def new_context(self, **kwargs):
+        self.context_kwargs = kwargs
+        return self._context
+
+
+def _patch_html_browser(monkeypatch):
+    page = _HtmlPage()
+    context = _HtmlContext(page)
+    browser = _HtmlBrowser(context)
+
+    async def fake_get_browser(self):
+        return browser
+
+    monkeypatch.setattr(ContentFetcher, "_get_browser", fake_get_browser)
+    return page, context, browser
+
+
+class _SubRequest:
+    def __init__(self, url: str, resource_type: str = "image"):
+        self.url = url
+        self.resource_type = resource_type
+
+
+class _SubRoute(_FakeRoute):
+    def __init__(self, url: str, resource_type: str = "image"):
+        super().__init__(_SubRequest(url, resource_type))
+
+
+async def test_capture_pdf_html_uses_set_content_and_never_goto(monkeypatch):
+    page, context, browser = _patch_html_browser(monkeypatch)
+
+    result = await ContentFetcher().capture_pdf(
+        "https://example.com/job", html="<html><body>offre</body></html>"
+    )
+
+    assert result == b"%PDF-1.4 fake content"
+    assert page.goto_calls == []
+    assert page.set_content_calls[0]["html"] == "<html><body>offre</body></html>"
+    assert page.set_content_calls[0]["wait_until"] == "load"
+    assert page.wait_for_timeout_calls == [PDF_STABILIZATION_DELAY_MS]
+    assert browser.context_kwargs["java_script_enabled"] is False
+    assert context.route_handler is not None
+    assert context.closed is True
+
+
+async def test_capture_pdf_html_does_not_validate_page_url(monkeypatch):
+    """Aucune requête sur l'URL de la page : même une URL interne ne bloque pas le rendu."""
+    _patch_dns(monkeypatch, "10.0.0.1")
+    _patch_html_browser(monkeypatch)
+
+    result = await ContentFetcher().capture_pdf(
+        "https://evil.test/job", html="<p>x</p>"
+    )
+
+    assert result == b"%PDF-1.4 fake content"
+
+
+async def test_capture_pdf_html_failure_returns_none_without_url_fallback(monkeypatch):
+    from playwright.async_api import Error as PlaywrightError
+
+    page, _context, _browser = _patch_html_browser(monkeypatch)
+
+    async def failing_set_content(html, **kwargs):
+        raise PlaywrightError("boom")
+
+    page.set_content = failing_set_content
+
+    result = await ContentFetcher().capture_pdf(
+        "https://example.com/job", html="<p>x</p>"
+    )
+
+    assert result is None
+    assert page.goto_calls == []
+    assert page.pdf_called is False
+
+
+async def test_capture_pdf_without_html_keeps_url_path(monkeypatch):
+    _patch_dns(monkeypatch, "93.184.216.34")
+    page = _FakePage()
+    _patch_browser(monkeypatch, page)
+
+    result = await ContentFetcher().capture_pdf("https://example.com/job", html=None)
+
+    assert result == b"%PDF-1.4 fake content"
+    assert page.goto_calls[0]["url"] == "https://example.com/job"
+
+
+@pytest.mark.parametrize(
+    ("url", "ip"),
+    [
+        ("http://127.0.0.1/logo.png", "127.0.0.1"),
+        ("http://10.1.2.3/style.css", "10.1.2.3"),
+        ("file:///tmp/secret.txt", "93.184.216.34"),
+    ],
+)
+async def test_html_guard_aborts_internal_subresources(monkeypatch, url, ip):
+    _patch_dns(monkeypatch, ip)
+    guard = _make_html_guard()
+    route = _SubRoute(url, "stylesheet")
+
+    await guard(route)
+
+    assert route.aborted is True
+    assert route.continued is False
+
+
+async def test_html_guard_allows_public_subresource(monkeypatch):
+    _patch_dns(monkeypatch, "93.184.216.34")
+    route = _SubRoute("https://cdn.example.com/a.css", "stylesheet")
+
+    await _make_html_guard()(route)
+
+    assert route.continued is True
+    assert route.aborted is False
+
+
+@pytest.mark.parametrize("resource_type", ["media", "websocket", "eventsource"])
+async def test_html_guard_aborts_useless_resource_types(monkeypatch, resource_type):
+    _patch_dns(monkeypatch, "93.184.216.34")
+    route = _SubRoute("https://cdn.example.com/stream", resource_type)
+
+    await _make_html_guard()(route)
+
+    assert route.aborted is True
+
+
+async def test_html_guard_caches_validation_per_host(monkeypatch):
+    calls: list[str] = []
+
+    async def fake_validate(url):
+        calls.append(url)
+
+    monkeypatch.setattr("app.services.content_fetcher._validate_url", fake_validate)
+    guard = _make_html_guard()
+    first = _SubRoute("https://cdn.example.com/a.png")
+    second = _SubRoute("https://cdn.example.com/b.png")
+
+    await guard(first)
+    await guard(second)
+
+    assert len(calls) == 1
+    assert first.continued and second.continued
+
+
+async def test_html_guard_caches_blocked_verdict(monkeypatch):
+    calls: list[str] = []
+
+    async def fake_validate(url):
+        calls.append(url)
+        raise ValueError("interdit")
+
+    monkeypatch.setattr("app.services.content_fetcher._validate_url", fake_validate)
+    guard = _make_html_guard()
+    first = _SubRoute("http://internal.test/a.png")
+    second = _SubRoute("http://internal.test/b.png")
+
+    await guard(first)
+    await guard(second)
+
+    assert len(calls) == 1
+    assert first.aborted and second.aborted

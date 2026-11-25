@@ -24,6 +24,27 @@
     "form",
   ];
 
+  // HTML de l'onglet pour rendre le PDF côté serveur depuis la page de
+  // l'utilisateur (session ouverte, bandeaux cookies déjà fermés). On retire
+  // script, noscript et iframe, et on ajoute <base href> pour que le CSS et
+  // les images relatifs se résolvent. Au-delà de la limite backend (3_000_000),
+  // on n'envoie rien : le backend retombe sur la capture par URL.
+  const MAX_HTML_CHARS = 3000000;
+  function buildPageHtml() {
+    const clone = document.documentElement.cloneNode(true);
+    for (const el of clone.querySelectorAll("script, noscript, iframe")) {
+      el.remove();
+    }
+    const head = clone.querySelector("head");
+    if (head) {
+      const base = document.createElement("base");
+      base.setAttribute("href", window.location.href);
+      head.insertBefore(base, head.firstChild);
+    }
+    const html = clone.outerHTML;
+    return html.length > MAX_HTML_CHARS ? null : html;
+  }
+
   // On clone le body pour ne pas muter la page (autrement l'utilisateur verrait
   // les éléments supprimés).
   const bodyClone = document.body ? document.body.cloneNode(true) : null;
@@ -63,5 +84,6 @@
     url: window.location.href,
     content: text,
     needsFetch: text.length < MIN_CHARS,
+    pageHtml: buildPageHtml(),
   };
 })();

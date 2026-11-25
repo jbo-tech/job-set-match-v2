@@ -105,6 +105,7 @@ async function postAnalyze(payload, token, refresh, forceGeneration) {
         url: payload.url,
         title: payload.title,
         content: payload.content,
+        page_html: payload.pageHtml,
         needs_fetch: payload.needsFetch,
         refresh,
         force_generation: forceGeneration,

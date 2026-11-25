@@ -102,6 +102,54 @@ async def _guard_route(route) -> None:
     await route.continue_()
 
 
+# Types de ressources inutiles pour un PDF (flux, médias) : avortés sans validation.
+_PDF_BLOCKED_RESOURCE_TYPES = frozenset({"media", "websocket", "eventsource"})
+
+# Options d'impression du chemin HTML (mêmes réglages que la capture par URL).
+_PDF_OPTIONS = {
+    "format": "A4",
+    "print_background": True,
+    "margin": {"top": "1cm", "bottom": "1cm", "left": "1cm", "right": "1cm"},
+}
+
+
+def _make_html_guard():
+    """Crée l'intercepteur du chemin HTML (une instance par capture).
+
+    Le HTML vient d'une page tierce : chaque requête qu'il déclenche (CSS,
+    images, polices, pas seulement les navigations) est contrôlable par un
+    attaquant. On valide donc TOUTES les requêtes avec `_validate_url` et on
+    avorte celles qui visent un hôte interne ou un scheme non http(s). Le
+    verdict est mémorisé par hôte pour la durée de la capture, afin de limiter
+    les résolutions DNS.
+    """
+    verdicts: dict[str, str | None] = {}  # hôte -> motif de blocage (None = autorisé)
+
+    async def guard(route) -> None:
+        request = route.request
+        if request.resource_type in _PDF_BLOCKED_RESOURCE_TYPES:
+            await route.abort()
+            return
+        host = urlparse(request.url).hostname or request.url
+        if host not in verdicts:
+            try:
+                await _validate_url(request.url)
+                verdicts[host] = None
+            except ValueError as e:
+                verdicts[host] = str(e)
+        if verdicts[host] is not None:
+            logger.warning(
+                "capture_pdf (HTML) requête bloquée (SSRF) : %s — %s",
+                request.url,
+                verdicts[host],
+            )
+            await route.abort()
+            return
+        await route.continue_()
+
+    return guard
+
+
 class ContentFetcher:
     """Fallback de récupération de contenu (texte + PDF)."""
 
@@ -206,14 +254,60 @@ class ContentFetcher:
 
     # -------------------------------------------------------------------- pdf
 
-    async def capture_pdf(self, url: str) -> bytes | None:
+    async def _render_pdf_from_html(self, url: str, html: str) -> bytes | None:
+        """Rend le HTML de l'onglet de l'utilisateur en PDF, sans jamais ouvrir `url`.
+
+        JavaScript est désactivé (le HTML est déjà celui du DOM rendu) et toute
+        requête est validée par `_make_html_guard`. En cas d'échec, retourne
+        None : retomber sur la capture par URL reproduirait le défaut visé
+        (page vide, mur de connexion, bandeaux cookies).
+        """
+        try:
+            from playwright.async_api import (
+                Error as PlaywrightError,
+                TimeoutError as PlaywrightTimeoutError,
+            )
+        except ImportError:
+            logger.warning("Playwright non installé — capture PDF désactivée")
+            return None
+
+        try:
+            browser = await self._get_browser()
+            context = await browser.new_context(
+                user_agent=DEFAULT_UA, java_script_enabled=False
+            )
+            await context.route("**/*", _make_html_guard())
+            try:
+                page = await context.new_page()
+                await page.set_content(
+                    html, wait_until="load", timeout=self.pdf_timeout * 1000
+                )
+                await page.wait_for_timeout(PDF_STABILIZATION_DELAY_MS)
+                return await page.pdf(**_PDF_OPTIONS)
+            finally:
+                await context.close()
+        except (PlaywrightTimeoutError, PlaywrightError) as e:
+            logger.warning("capture_pdf (HTML) échec pour %s : %s", url, e)
+            return None
+        except Exception as e:  # pragma: no cover - filet de sécurité
+            logger.warning("capture_pdf (HTML) erreur inattendue pour %s : %s", url, e)
+            return None
+
+    async def capture_pdf(self, url: str, html: str | None = None) -> bytes | None:
         """Capture la page complète en PDF via Playwright (Chromium headless).
+
+        Avec `html` (DOM de l'onglet, envoyé par le plugin), le PDF est rendu
+        depuis ce HTML sans requête sur `url`. Sans `html` (CLI, ancien
+        plugin), la page est rouverte côté serveur.
 
         Retourne None si Playwright n'est pas installé, en cas de timeout,
         SSRF ou d'échec navigation. Le pipeline continue sans capture.
 
         Prérequis : `uv run playwright install chromium`
         """
+        if html is not None:
+            return await self._render_pdf_from_html(url, html)
+
         try:
             await _validate_url(url)
         except ValueError as e:
