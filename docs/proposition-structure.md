@@ -1,7 +1,7 @@
 ---
 created: 2026-11-22
 status: proposition arbitrée le 2026-11-23, à replier dans decisions.md
-modified: 2026-11-24
+modified: 2026-11-25
 ---
 
 # Du pipeline d'analyse au dossier de candidature piloté depuis Obsidian
@@ -99,11 +99,14 @@ Les informations suivantes restent distinctes :
 
 Postuler contre l'avis du modèle ne modifie jamais l'analyse historique.
 
-### 3.3 Le contexte entreprise alimente les documents — et l'analyse si la mesure le confirme
+### 3.3 Le contexte entreprise alimente les documents, et l'analyse si la mesure le confirme
 
 **Arbitré : la fiche entreprise sert la lettre et l'outreach.** Elle est injectée
 dans les générateurs. C'est le premier changement à livrer (lot 1) : il ne
-dépend ni de la structure en dossiers ni de l'extraction légère.
+dépend ni de la structure en dossiers ni de l'extraction légère. Depuis le lot 1,
+la fiche alimente déjà la génération de la lettre et de l'outreach (section
+`## Fiche entreprise` du message utilisateur). Le lot 2 ne mesure donc que le
+côté analyse.
 
 **À mesurer avant de décider : l'injection dans l'analyse de l'offre.**
 L'analyse du texte seul permet d'évaluer les exigences déclarées, les mots-clés et
@@ -121,18 +124,35 @@ variable de plus dans une note qui varie déjà de 11,5 à 26,0 sur un texte
 identique. La fiche injectée est en outre une synthèse forcée dans 23 cas sur
 23 du lot.
 
-**Protocole de mesure** (lot 2, avant toute refonte de l'analyse). Les 22 fiches
-entreprises du lot d'octobre existent déjà dans `02_Companies` :
+**Question du lot 2 (redéfinie le 2026-11-24).** Injecter la fiche entreprise
+(`02_Companies`) dans l'analyse de l'offre améliore-t-il cette analyse ?
 
-1. réanalyser les 22 offres avec la fiche injectée, même prompt, mêmes documents
-   (environ 0,35 $) ;
-2. comparer la décision du modèle au carnet de verdicts (hors du dépôt), avant et après injection ;
-3. lire en particulier les six divergences connues.
+La prémisse antérieure (six divergences connues entre la décision du modèle et la
+décision attendue) est retirée. Ces divergences venaient de l'avis de l'assistant,
+pas d'un verdict humain consigné : le carnet de verdicts (hors du dépôt) sert d'étalon sur le lot d'octobre. Le lot 2 ne cherche donc pas à corriger des décisions, mais à
+vérifier que la fiche n'en dégrade aucune et qu'elle éclaire mieux le contexte.
 
-Si l'accord avec la décision humaine s'améliore, l'injection est adoptée avec le
-parcours de la section 4. Sinon, la fiche reste un contexte de génération et de
-préparation d'entretien, et l'extraction légère ne garde que son rôle de garde
-(arrêter une page qui n'est pas une offre).
+**Critère de réussite :**
+
+1. aucune décision ne bascule contre le verdict humain consigné dans
+   `docs/test-protocol.md` ;
+2. une lecture ciblée vérifie que l'analyse explique mieux le contexte, notamment
+   le mode de livraison au forfait sur une offre dont le contexte était peu explicité, et la sévérité d'une note ;
+3. une lecture des lettres produites avec et sans fiche pour ces deux offres.
+
+**Méthode.** Deux bras relancés maintenant, dans des conditions identiques : sans
+fiche, puis avec fiche. On ne compare pas aux sorties d'octobre, parce que les
+documents du vault ont changé depuis et que la note varie d'un run à l'autre sur un
+même texte (de 11,5 à 26,0 sur un texte identique). Le lot d'octobre reste le lot
+de référence (`prompt_version 3f2cb3b3`, `docs_version 7f500522`) et aucun prompt
+n'est modifié avant la mesure. L'outil est `scripts/measure_company_context.py`
+(en cours de construction) ; il n'écrit ni dans le vault ni dans `runs.jsonl`.
+Coût estimé : environ 0,75 $.
+
+Si le critère est satisfait, l'injection est adoptée avec le parcours de la
+section 4. Sinon, la fiche reste un contexte de génération et de préparation
+d'entretien, et l'extraction légère ne garde que son rôle de garde (voir le
+chantier « Garde hors-offre » de la section 12).
 
 ### 3.4 La fiche entreprise reste réutilisable
 
@@ -219,7 +239,8 @@ localisation: ...
 
 Elle emploie un modèle configurable et une sortie courte. Elle évite une seconde
 analyse complète et permet d'arrêter les pages hors sujet avant la recherche
-entreprise.
+entreprise. Son rôle de garde est livré dès maintenant, indépendamment du lot 2
+(voir « Garde hors-offre », section 12).
 
 Ce nouvel appel a un coût ; il est préférable à deux analyses complètes et devra
 être mesuré comme les autres étapes.
@@ -677,6 +698,19 @@ Aucune modification fonctionnelle pendant l'évaluation des prompts en cours. Le
 changements de contexte entreprise, de flux et de provenance seront évalués sur un
 nouveau lot identifiable.
 
+### Chantier prioritaire, fait maintenant : garde hors-offre
+
+Cas Tekkit (test-protocol, cas 14) : un article de veille a été analysé comme une
+offre, avec recherche entreprise et génération. La garde est sortie du lot 4 et
+livrée sans attendre.
+
+- un petit appel LLM renvoie `{est_une_offre, raison, entreprise, poste,
+  localisation}` ;
+- une page qui n'est pas une offre termine le run avec le statut `not_an_offer` :
+  ni analyse, ni recherche entreprise, ni génération ;
+- clé de modèle `llm.models.extraction` (repli sur `default`), clé de prompt
+  `extraction`.
+
 ### Lot 1 — L'angle mort, sur le format actuel
 
 Livrable sans attendre la refonte des dossiers :
@@ -701,8 +735,10 @@ exige une réanalyse explicite.
 
 ### Lot 2 — Mesurer l'injection entreprise dans l'analyse
 
-Protocole de la section 3.3. Décide si l'extraction légère et le parcours de la
-section 4 entrent dans le lot 4.
+Question, critère et méthode de la section 3.3 : deux bras relancés dans les mêmes
+conditions (sans fiche, avec fiche) avec `scripts/measure_company_context.py`, pour
+environ 0,75 $. Décide si l'injection dans l'analyse, l'extraction enrichie et le
+parcours de la section 4 entrent dans le lot 4.
 
 ### Lot 3 — Schémas, identifiants et structure
 
@@ -714,8 +750,8 @@ section 4 entrent dans le lot 4.
 
 ### Lot 4 — Extraction et contexte entreprise
 
-- ajouter `extract_offer_metadata` (au minimum comme garde contre les pages qui
-  ne sont pas des offres) ;
+- étendre l'extraction légère, déjà livrée comme garde hors-offre, pour qu'elle
+  alimente la recherche entreprise ;
 - rendre la fiche entreprise factuelle et réutilisable : aujourd'hui son titre
   porte le poste de la première offre qui l'a produite ;
 - si le lot 2 est positif : injecter sa version dans l'analyse contextuelle,
@@ -743,6 +779,18 @@ section 4 entrent dans le lot 4.
 - activer la génération automatique sur `decision_modele: true` avec les
   contrôles de la section 3.5 ;
 - conserver `generation_reason` pour comparer les runs automatiques et manuels.
+
+### Point ouvert : capture PDF (à arbitrer)
+
+Défaut constaté sur le lot d'octobre (cas 3, 4, 6, 7) : le serveur rouvre l'URL
+dans un navigateur Playwright sans session, donc le PDF est parfois vide, ne
+contient pas l'offre ou la masque derrière un bandeau de cookies. L'export texte,
+lui, est correct.
+
+Piste en discussion : capturer depuis l'onglet de l'utilisateur, dans le plugin.
+`tabs.saveAsPDF` de Firefox ne renvoie pas d'octets et ouvre une boîte de
+dialogue d'enregistrement ; le chemin probable est donc que le plugin envoie le
+HTML de la page affichée et que le backend le rende en PDF. Aucune décision prise.
 
 ## 13. Tests et invariants
 
@@ -785,11 +833,14 @@ section 4 entrent dans le lot 4.
 ## 15. Arbitrages restant ouverts
 
 1. Injection de la fiche entreprise dans l'analyse : décidée par la mesure du
-	lot 2. La référence du lot 2 est le lot d'octobre.
-2. Modèle utilisé pour l'extraction légère de l'identité de l'offre.
+	lot 2 (critère de la section 3.3). La référence du lot 2 est le lot d'octobre.
+2. Modèle utilisé pour l'extraction légère de l'identité de l'offre : clé
+	`llm.models.extraction`, avec repli sur `default`.
 3. Conditions exactes de fraîcheur d'une fiche entreprise.
 4. Contrat détaillé des bloquants et des écarts apprenables dans le nouveau prompt
 	d'analyse contextuelle.
+5. Capture PDF depuis l'onglet de l'utilisateur (section 12, « Point ouvert ») :
+	à arbitrer.
 
 ## Arbitrages du 2026-11-23
 
@@ -812,6 +863,9 @@ section 4 entrent dans le lot 4.
 | Parallélisme | Hors lot 2, les autres lots peuvent avancer en parallèle, sous réserve des conflits de fichiers (lots 3 et 4 après le lot 1) et sans régénérer les fiches entreprise avant le lot 2 |
 | Noms de fichiers | Confirmé : préfixés par le slug |
 | Lot 1, contexte entreprise | Les générateurs reçoivent aussi la fiche déjà présente dans le vault (aujourd'hui `company_report` vaut `None` quand la fiche existe, `app/pipeline.py`) |
+| Lot 2, redéfinition | Question : la fiche améliore-t-elle l'analyse ? Les six divergences sont retirées (elles venaient de l'avis de l'assistant). Critère : aucune décision à contre-courant du verdict humain du carnet, lecture ciblée de deux offres, lecture des lettres avec et sans fiche. Deux bras relancés maintenant, environ 0,75 $ |
+| Garde hors-offre | Sortie du lot 4, faite maintenant : statut `not_an_offer`, clé de modèle `llm.models.extraction`, clé de prompt `extraction` |
+| Capture PDF | Point ouvert, à arbitrer (capture depuis l'onglet via le plugin) |
 
 ## Références techniques
 
