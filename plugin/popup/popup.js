@@ -127,6 +127,11 @@ async function handleAnalyze(refresh = false) {
     } else if (response.status === "deduplicated") {
       setStatus("idle", "URL déjà analysée récemment (anti-doublon).");
       showReanalyze();
+    } else if (response.status === "not_an_offer") {
+      setStatus(
+        "idle",
+        `Cette page n'est pas une offre d'emploi. ${response.error || ""}`.trim()
+      );
     } else {
       setStatus("error", response.error || "Erreur inconnue");
     }
