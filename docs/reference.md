@@ -67,7 +67,7 @@ Chaque ligne renvoie à l'endroit annoté plus bas (`⚠ drift` / `⚠ debt`) qu
 | Dette | Les champs `extraction_*` du journal ne sont pas agrégés : `runs_report.py` compte les `not_an_offer` mais n'affiche ni coût ni raison de la garde (la durée apparaît via `durations_s.extraction`). `status.md` dit que le rapport les compte à part, ce n'est vrai que du statut. | `scripts/runs_report.py` | Ajouter un bloc « garde » (taux hors-offre, coût), ou corriger `status.md` ? |
 | Dette | `ruff format` jamais passé. Le dépôt n'est pas formaté : `ruff format --check` réécrirait 31 fichiers (23 à la passe précédente). `ruff check` est propre, c'est le formatage qui n'a jamais été appliqué. | tout `app/`, `scripts/` et `tests/` | Passer le formateur en un commit dédié, **hors** période de mesure (le diff noierait tout le reste). |
 | Dette | Journal non borné. `runs.jsonl` grossit indéfiniment (une ligne par analyse ou génération). `jobsetmatch.log` a un `RotatingFileHandler` (5 Mo × 3), pas le journal de run. | `app/utils/run_log.py` | Sans objet à court terme ; à revoir si le volume monte. |
-| Dette | Le `.xpi` embarque l'image source de l'icône. `icons/icon-source.jpg` (267 Ko) fait 84 % du paquet signé ; le manifeste ne l'utilise pas. | `plugin/sign.sh` (`--ignore-files`) | L'exclure à la prochaine signature (`0.1.6` porte la capture depuis l'onglet : à signer pour l'exercer hors module temporaire). |
+| Dette | Le `.xpi` embarque l'image source de l'icône. `icons/icon-source.jpg` (267 Ko) fait 84 % du paquet signé ; le manifeste ne l'utilise pas. | `plugin/sign.sh` (`--ignore-files`) | L'exclure à la prochaine signature (`0.1.6`, qui porte la capture depuis l'onglet, a été signée par le propriétaire le 2026-11-25 ; l'installation depuis le `.xpi` signé n'est pas encore exercée sur une offre réelle). |
 
 **D9 est tranché — ce n'est plus un drift.** La porte de génération ne
 discrimine pas : la même offre a donné `decision: true` (`chance` 6,5) puis
@@ -591,7 +591,7 @@ outreach) et `docs_version`.
 
 Permissions minimales : `activeTab` (agit au clic, sur l'onglet courant uniquement),
 `scripting`, `storage`, et `host_permissions` = `http://127.0.0.1/*` seul. Version du
-manifeste : `0.1.6` ; `status.md` consigne `0.1.5` comme dernière version signée.
+manifeste : `0.1.6`, signée par le propriétaire le 2026-11-25 (la `0.1.5` était la précédente version signée).
 
 - `extract.js` : nettoie la page (retire nav/footer/scripts), `body.innerText`,
   tronque à **50 000** (= `AnalyzeRequest.content`), `needsFetch` si `< 200` chars.
@@ -621,8 +621,10 @@ manifeste : `0.1.6` ; `status.md` consigne `0.1.5` comme dernière version sign�
   dans `WEB_EXT_API_KEY`/`WEB_EXT_API_SECRET`, lus depuis l'env, jamais en argv).
   Exclut `sign.sh` du paquet (`--ignore-files`). Le manifeste déclare
   `data_collection_permissions: {required: ["none"]}` : le contenu de page ne
-  part que vers le backend local. `web-ext lint` : 0 erreur, 0 avertissement en
-  0.1.2, version signée le 2026-11-23.
+  part que vers le backend local. `web-ext lint` en 0.1.6 (2026-11-25) : 0 erreur, 0 notice, 3
+  avertissements (`strict_min_version` ignoré pour `data_collection_permissions` sur
+  Firefox et Firefox Android, et `sign.sh` signalé comme fichier superflu, exclu du
+  paquet par `--ignore-files`) ; versions signées le 2026-11-23 (0.1.2) puis le 2026-11-25 (0.1.6).
   ⚠ Chaque signature exige une `version` unique dans `manifest.json`.
   ⚠ debt : `icons/icon-source.jpg` part encore dans le paquet.
 
@@ -645,4 +647,4 @@ procédure et son observation attendue dans [test-protocol.md](./test-protocol.m
 - « Générer les documents quand même » sur un NO-GO, depuis le popup.
 - `generate --regenerate` archive une section éditée à la main dans `annexes/documents/`.
 - Un `refresh` préserve les champs humains de `Candidature.md` (décision, statut, dates, notes).
-- Le plugin `0.1.6` (capture depuis l'onglet) installé hors module temporaire : signature non vérifiable ici.
+- Le plugin `0.1.6` (capture depuis l'onglet) signée le 2026-11-25 par le propriétaire ; reste à l'installer depuis le `.xpi` signé et à passer une offre réelle.
