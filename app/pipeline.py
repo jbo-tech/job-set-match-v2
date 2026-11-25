@@ -13,6 +13,7 @@
 
 import asyncio
 import logging
+from collections.abc import Sequence
 
 from app.config import AppConfig, Settings, get_app_config, resolve_api_keys
 from app.llm import create_llm_client
@@ -22,11 +23,16 @@ from app.services.content_fetcher import ContentFetcher
 from app.services.cover_letter import CoverLetterGenerator
 from app.services.document_loader import DocumentLoader
 from app.models import OutreachResult
-from app.services.obsidian_writer import MissingAnalysisError, ObsidianWriter
+from app.services.obsidian_writer import (
+    DOCUMENT_SECTIONS,
+    MissingAnalysisError,
+    ObsidianWriter,
+)
 from app.services.offer_analyzer import AnalysisError, OfferAnalyzer
 from app.services.offer_extractor import OfferExtractionError, OfferExtractor
 from app.services.outreach_generator import OutreachGenerator
 from app.services.prompt_loader import PromptLoader
+from app.utils.ids import company_revision_id
 from app.utils.prompt_version import prompt_fingerprint
 from app.utils.run_log import RunRecorder
 from app.utils.token_logger import get_stats
@@ -341,14 +347,21 @@ class Pipeline:
             # soit l'issue, y compris en erreur (le taux d'échec est une mesure).
             recorder.write()
 
-    async def generate(self, slug: str) -> GenerateResponse:
-        """Génère lettre et outreach depuis le JSON d'analyse persisté.
+    async def generate(
+        self,
+        slug: str,
+        documents: Sequence[str] = ("letter", "outreach"),
+        regenerate: bool = False,
+    ) -> GenerateResponse:
+        """Génère lettre et outreach d'une offre déjà analysée, sur demande humaine.
 
-        Sur demande humaine, quelle que soit la décision du modèle : ni
-        `OfferAnalyzer` ni `CompanyAnalyzer` ne sont rappelés, et les notes de
-        l'analyse ne sont pas recalculées. La lettre est écrite en version si
-        une lettre existe déjà (voir `ObsidianWriter.write_documents`).
+        Quelle que soit la décision du modèle : ni `OfferAnalyzer` ni
+        `CompanyAnalyzer` ne sont rappelés. Un dossier de candidature
+        (`{apps}/{slug}/`) est lu depuis son analyse courante et écrit section
+        par section ; sans dossier, l'ancien format à plat est utilisé (la
+        lettre y est écrite en version, `regenerate` n'a pas d'effet).
         """
+        documents = list(dict.fromkeys(documents))
         recorder = RunRecorder("")
         recorder.set(action="generate", generation_reason="human_request", slug=slug)
         try:
@@ -359,51 +372,11 @@ class Pipeline:
                 generation_prompt_version=self.generation_prompt_version,
                 docs_version=self.doc_loader.fingerprint(),
             )
-
-            persisted = self.obsidian_writer.read_analysis(slug)
-            analysis = persisted.analysis
-            recorder.set(
-                url=persisted.url,
-                company_name=analysis.jobSummary.jobCompany,
-                position=analysis.jobSummary.jobTitle,
-            )
-            company_context = self.obsidian_writer.read_company_report(
-                analysis.jobSummary.jobCompany
-            )
-            recorder.set(company_context_chars=len(company_context or ""))
-
-            with recorder.stage("generation"):
-                cover_letter, outreach, generation_errors = await self._generate_all(
-                    analysis, persisted.offer_content, company_context
+            if self.obsidian_writer.application_paths(slug) is not None:
+                return await self._generate_application(
+                    slug, documents, regenerate, recorder, cost_before
                 )
-            recorder.set(
-                letter_generated=cover_letter is not None,
-                outreach_generated=outreach is not None,
-                **generation_errors,
-            )
-
-            with recorder.stage("vault_write"):
-                vault_path = self.obsidian_writer.write_documents(
-                    slug, analysis, cover_letter, outreach, persisted.analyzed_at
-                )
-
-            run_cost = round(get_stats().cost_usd - cost_before, 6)
-            recorder.set(run_cost_usd=run_cost)
-            if vault_path is None:
-                message = "Aucun document généré : " + (
-                    "; ".join(generation_errors.values()) or "réponses vides"
-                )
-                recorder.set(status="error", error=message)
-                return GenerateResponse(status="error", cost_usd=run_cost, error=message)
-
-            recorder.set(status="success", vault_path=str(vault_path))
-            return GenerateResponse(
-                status="success",
-                letter_generated=cover_letter is not None,
-                outreach_generated=outreach is not None,
-                vault_path=str(vault_path),
-                cost_usd=run_cost,
-            )
+            return await self._generate_flat(slug, documents, recorder, cost_before)
         except (MissingAnalysisError, ValueError) as e:
             logger.warning("Génération impossible pour « %s » : %s", slug, e)
             recorder.set(status="error", error=str(e))
@@ -414,6 +387,170 @@ class Pipeline:
             return GenerateResponse(status="error", error=f"{type(e).__name__}: {e}")
         finally:
             recorder.write()
+
+    async def _generate_application(
+        self,
+        slug: str,
+        documents: list[str],
+        regenerate: bool,
+        recorder: RunRecorder,
+        cost_before: float,
+    ) -> GenerateResponse:
+        """Génération sur un dossier : documents manquants (ou tous si `regenerate`)."""
+        writer = self.obsidian_writer
+        note, persisted, present = writer.read_application_for_generation(slug)
+        analysis = persisted.analysis
+        recorder.set(
+            url=persisted.url,
+            company_name=analysis.jobSummary.jobCompany,
+            position=analysis.jobSummary.jobTitle,
+            application_id=note.application_id,
+            analysis_id=note.current_analysis_id,
+        )
+        path = writer.apps_dir / slug / f"{slug} - Candidature.md"
+
+        def has_document(document: str) -> bool:
+            return any(name in present for name in DOCUMENT_SECTIONS[document])
+
+        kept = [] if regenerate else [d for d in documents if has_document(d)]
+        wanted = [d for d in documents if d not in kept]
+        recorder.set(documents_kept=kept, documents_regenerated=[])
+        if not wanted:
+            recorder.set(status="success", run_cost_usd=0.0, vault_path=str(path))
+            return GenerateResponse(
+                status="success",
+                vault_path=str(path),
+                cost_usd=0.0,
+                application_id=note.application_id,
+                kept=kept,
+            )
+
+        company_context = writer.read_company_report(analysis.jobSummary.jobCompany)
+        revision = company_revision_id(company_context) if company_context else None
+        outdated = revision is not None and revision != persisted.company_revision_id
+        warnings = []
+        if outdated:
+            warnings.append(
+                "La fiche entreprise a changé depuis l'analyse : documents générés "
+                "avec la fiche actuelle (context_outdated: true)."
+            )
+        recorder.set(company_context_chars=len(company_context or ""))
+
+        with recorder.stage("generation"):
+            cover_letter, outreach, generation_errors = await self._generate_all(
+                analysis,
+                persisted.offer_content,
+                company_context,
+                letter="letter" in wanted,
+                outreach="outreach" in wanted,
+            )
+        recorder.set(**generation_errors)
+        warnings += [f"{key}: {cause}" for key, cause in generation_errors.items()]
+
+        with recorder.stage("vault_write"):
+            written = writer.write_generated_documents(
+                slug,
+                cover_letter,
+                outreach,
+                company_revision=revision,
+                context_outdated=outdated,
+                prompt_versions={
+                    "generation": self.generation_prompt_version,
+                    "outreach": prompt_fingerprint(self.outreach_generator.prompt),
+                },
+                docs_version=self.doc_loader.fingerprint(),
+            )
+        run_cost = round(get_stats().cost_usd - cost_before, 6)
+        recorder.set(run_cost_usd=run_cost)
+        if written is None:
+            message = "Aucun document généré : " + (
+                "; ".join(generation_errors.values()) or "réponses vides"
+            )
+            recorder.set(status="error", error=message)
+            return GenerateResponse(
+                status="error",
+                cost_usd=run_cost,
+                error=message,
+                application_id=note.application_id,
+                kept=kept,
+                warnings=warnings,
+            )
+
+        recorder.set(
+            status="success",
+            vault_path=str(written.candidature_path),
+            generation_id=written.generation_id,
+            documents_regenerated=list(written.regenerated),
+            letter_generated="letter" in written.regenerated,
+            outreach_generated="outreach" in written.regenerated,
+        )
+        return GenerateResponse(
+            status="success",
+            letter_generated="letter" in written.regenerated,
+            outreach_generated="outreach" in written.regenerated,
+            vault_path=str(written.candidature_path),
+            cost_usd=run_cost,
+            application_id=note.application_id,
+            kept=kept,
+            warnings=warnings,
+        )
+
+    async def _generate_flat(
+        self,
+        slug: str,
+        documents: list[str],
+        recorder: RunRecorder,
+        cost_before: float,
+    ) -> GenerateResponse:
+        """Génération depuis l'ancien JSON d'analyse à plat (format v1)."""
+        persisted = self.obsidian_writer.read_analysis(slug)
+        analysis = persisted.analysis
+        recorder.set(
+            url=persisted.url,
+            company_name=analysis.jobSummary.jobCompany,
+            position=analysis.jobSummary.jobTitle,
+        )
+        company_context = self.obsidian_writer.read_company_report(
+            analysis.jobSummary.jobCompany
+        )
+        recorder.set(company_context_chars=len(company_context or ""))
+
+        with recorder.stage("generation"):
+            cover_letter, outreach, generation_errors = await self._generate_all(
+                analysis,
+                persisted.offer_content,
+                company_context,
+                letter="letter" in documents,
+                outreach="outreach" in documents,
+            )
+        recorder.set(
+            letter_generated=cover_letter is not None,
+            outreach_generated=outreach is not None,
+            **generation_errors,
+        )
+
+        with recorder.stage("vault_write"):
+            vault_path = self.obsidian_writer.write_documents(
+                slug, analysis, cover_letter, outreach, persisted.analyzed_at
+            )
+
+        run_cost = round(get_stats().cost_usd - cost_before, 6)
+        recorder.set(run_cost_usd=run_cost)
+        if vault_path is None:
+            message = "Aucun document généré : " + (
+                "; ".join(generation_errors.values()) or "réponses vides"
+            )
+            recorder.set(status="error", error=message)
+            return GenerateResponse(status="error", cost_usd=run_cost, error=message)
+
+        recorder.set(status="success", vault_path=str(vault_path))
+        return GenerateResponse(
+            status="success",
+            letter_generated=cover_letter is not None,
+            outreach_generated=outreach is not None,
+            vault_path=str(vault_path),
+            cost_usd=run_cost,
+        )
 
     # ------------------------------------------------------------------ étapes
 
@@ -504,6 +641,9 @@ class Pipeline:
         analysis: AnalysisResult,
         offer_content: str,
         company_report: str | None = None,
+        *,
+        letter: bool = True,
+        outreach: bool = True,
     ) -> tuple[str | None, OutreachResult | None, dict[str, str]]:
         """Génère lettre puis outreach, l'une après l'autre (best-effort).
 
@@ -518,19 +658,23 @@ class Pipeline:
         (`letter_error`, `outreach_error`) : une clé n'est présente que si
         l'étape a échoué.
         """
-        cover_letter, letter_error = await self._generate_cover_letter(
-            analysis, offer_content, company_report
-        )
-        outreach, outreach_error = await self._generate_outreach(
-            analysis, offer_content, company_report
-        )
+        cover_letter, letter_error = None, None
+        if letter:
+            cover_letter, letter_error = await self._generate_cover_letter(
+                analysis, offer_content, company_report
+            )
+        outreach_result, outreach_error = None, None
+        if outreach:
+            outreach_result, outreach_error = await self._generate_outreach(
+                analysis, offer_content, company_report
+            )
 
         errors: dict[str, str] = {}
         if letter_error:
             errors["letter_error"] = letter_error
         if outreach_error:
             errors["outreach_error"] = outreach_error
-        return cover_letter, outreach, errors
+        return cover_letter, outreach_result, errors
 
     async def _generate_cover_letter(
         self,

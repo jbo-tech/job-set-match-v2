@@ -387,6 +387,13 @@ class GenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     slug: str = Field(..., min_length=1, description="Slug de l'offre analysée")
+    documents: list[Literal["letter", "outreach"]] = Field(
+        default_factory=lambda: ["letter", "outreach"],
+        description="Documents demandés",
+    )
+    regenerate: bool = Field(
+        False, description="Régénère un document déjà présent dans Candidature.md"
+    )
 
 
 class GenerateResponse(BaseModel):
@@ -400,3 +407,6 @@ class GenerateResponse(BaseModel):
     vault_path: str | None = None
     cost_usd: float | None = None
     error: str | None = None
+    application_id: str | None = None
+    kept: list[str] = Field(default_factory=list, description="Documents déjà présents, non régénérés")
+    warnings: list[str] = Field(default_factory=list)

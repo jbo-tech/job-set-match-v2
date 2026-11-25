@@ -1,6 +1,7 @@
 """Tests pour Pipeline — cache entité, flag refresh, flux principal."""
 
 import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -517,10 +518,12 @@ async def _analyse_gate_closed(pipeline):
     """Analyse dont la porte est fermée, dans l'ancien format à plat.
 
     `Pipeline.generate` (v1) ne lit que le JSON à plat, que le run n'écrit plus :
-    le fichier à plat est donc posé à la main, à côté du dossier écrit par le run.
+    le fichier à plat est donc posé à la main. Le dossier écrit par le run est
+    retiré : `generate` préfère le dossier au format à plat quand il existe.
     """
     response = await pipeline.run(_make_request())
     assert response.status == "success"
+    shutil.rmtree(pipeline.obsidian_writer.apps_dir / response.slug)
     flat = pipeline.obsidian_writer.write(
         _make_analysis(), url="https://example.com/job/1", offer_content="x" * 300
     )

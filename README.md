@@ -78,10 +78,10 @@ uv run python -m app.main https://example.com/offre offre.txt --generate
 uv run python -m app.main https://example.com/offre offre.txt --temperature 0.5
 
 # Generer lettre et outreach depuis une analyse deja faite
-uv run python -m app.main generate "<slug>"
+uv run python -m app.main generate "<slug>" [--regenerate] [--only letter|outreach]
 ```
 
-`generate` produit la lettre et l'outreach depuis l'analyse persistee (`{slug}.analyse.json`), quelle que soit la decision du modele. Les analyses anterieures au 2026-11-24 n'ont pas de JSON et demandent une reanalyse `--refresh`. Les analyses ecrites en dossier de candidature ne sont pas encore relues par `generate` (prochaine etape).
+`generate` produit la lettre et l'outreach depuis l'analyse persistee (`{slug}.analyse.json`), quelle que soit la decision du modele. Les analyses anterieures au 2026-11-24 n'ont pas de JSON et demandent une reanalyse `--refresh`. Sur un dossier de candidature, `generate` relit l'analyse courante (`current_analysis_id`) et ecrit dans `Candidature.md` section par section : un document deja present est conserve sans cout (sauf `--regenerate`), `--only` limite a la lettre ou a l'outreach. Remplacer une section modifiee a la main, ou d'un dossier envoye, archive d'abord son texte dans `annexes/documents/{generation_id}.md`. Si la fiche entreprise a change depuis l'analyse, les documents utilisent la fiche actuelle et `context_outdated` passe a `true`.
 
 ### Plugin Firefox
 

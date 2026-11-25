@@ -148,6 +148,22 @@ def test_issue_humaine_lit_le_status_du_frontmatter(capsys, tmp_path):
     assert "decision=True" in out
 
 
+def test_issue_humaine_d_une_candidature_lit_decision_humaine(capsys, tmp_path):
+    """Dans Candidature.md, `status` est le suivi : l'issue humaine est `decision_humaine`."""
+    path = tmp_path / "Acme - Poste - 2026-11-25 - Candidature.md"
+    path.write_text(
+        "---\ntype: candidature\nstatus: to_review\ndecision_humaine: apply\n---\n\n# Acme\n",
+        encoding="utf-8",
+    )
+
+    assert runs_report._read_status(str(path)) == "apply"
+    runs_report.report([_run(vault_path=str(path))])
+    out = capsys.readouterr().out
+
+    assert "apply 1" in out
+    assert "to_review" not in out
+
+
 def test_issue_humaine_tolere_un_fichier_illisible(capsys, tmp_path):
     """Encodage invalide ou fichier non lisible : le rapport ne perd pas ses agrégats."""
     bad = tmp_path / "bad.analyse.md"
