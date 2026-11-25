@@ -56,10 +56,18 @@ def test_expected_paths(tmp_path):
     assert p.generation_md("G1") == p.documents_dir / "G1.md"
 
 
-@pytest.mark.parametrize("bad", ["..", "a/b", "a\\b", "../x", "a..b", ""])
+@pytest.mark.parametrize("bad", ["..", ".", "a/b", "a\\b", "../x", ""])
 def test_bad_slug_rejected(tmp_path, bad):
     with pytest.raises(ValueError):
         ApplicationPaths(tmp_path, bad)
+
+
+def test_dots_inside_a_slug_are_legitimate(tmp_path):
+    slug = "Acme - Head of Data... - 2026-11-25"
+    p = ApplicationPaths(tmp_path, slug)
+    assert p.folder == tmp_path / slug
+    assert p.candidature_md.parent == p.folder
+    assert p.analysis_json("A..1").name == "A..1.json"
 
 
 @pytest.mark.parametrize("bad", ["..", "a/b", "../../x", "a\\b"])

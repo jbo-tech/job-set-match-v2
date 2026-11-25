@@ -363,6 +363,7 @@ class AnalyzeResponse(BaseModel):
     cost_usd: float | None = None
     vault_path: str | None = None
     slug: str | None = None
+    application_id: str | None = None
     letter_generated: bool | None = None
     outreach_generated: bool | None = None
     error: str | None = None

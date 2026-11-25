@@ -169,6 +169,7 @@ class Pipeline:
                 return AnalyzeResponse(
                     status="deduplicated",
                     slug=self.obsidian_writer.indexed_slug(url_str),
+                    application_id=self.obsidian_writer.indexed_application_id(url_str),
                 )
 
             # Garde : une page qui n'est pas une offre s'arrête ici, avant tout
@@ -207,6 +208,7 @@ class Pipeline:
             if not refresh and self.obsidian_writer.company_exists(company_name):
                 logger.info("Fiche entité existante, skip CompanyAnalyzer : %s", company_name)
                 company_report = None
+                company_failed = False
                 recorder.set(company_step="cached")
             else:
                 with recorder.stage("company"):
@@ -216,8 +218,9 @@ class Pipeline:
                         job_location=analysis.jobSummary.jobLocation,
                         offer_url=url_str,
                     )
+                company_failed = not company_report
                 recorder.set(
-                    company_step="ok" if company_report else "failed",
+                    company_step="failed" if company_failed else "ok",
                     **company_stats,
                 )
 
@@ -242,6 +245,12 @@ class Pipeline:
 
             cover_letter = None
             outreach = None
+            if should_generate and refresh and self.obsidian_writer.has_documents(url_str):
+                # Documents déjà dans Candidature.md : leur régénération est une
+                # autre étape (sections ciblées), une réanalyse ne les touche pas.
+                logger.info("Réanalyse : documents existants conservés, non régénérés")
+                recorder.set(generation_skipped="documents_exist")
+                should_generate = False
             if should_generate:
                 with recorder.stage("generation"):
                     cover_letter, outreach, generation_errors = await self._generate_all(
@@ -260,11 +269,12 @@ class Pipeline:
             )
 
             with recorder.stage("vault_write"):
-                vault_path = self.obsidian_writer.write(
+                written = self.obsidian_writer.write_application(
                     result=analysis,
                     url=url_str,
                     offer_content=content,
                     company_report=company_report,
+                    company_context=company_context,
                     cover_letter=cover_letter,
                     outreach=outreach,
                     pdf_bytes=pdf_bytes,
@@ -275,8 +285,16 @@ class Pipeline:
                         "cost_usd": analysis_cost,
                         "docs_version": self.doc_loader.fingerprint(),
                     },
+                    prompt_versions={
+                        "analysis": self.analysis_prompt_version,
+                        "generation": self.generation_prompt_version,
+                        "outreach": prompt_fingerprint(self.outreach_generator.prompt),
+                    },
                     refresh=refresh,
+                    origin=request.origin,
+                    analysis_partial=company_failed,
                 )
+                vault_path = written.candidature_path
 
             run_cost = round(get_stats().cost_usd - cost_before, 6)
             recorder.set(
@@ -285,6 +303,10 @@ class Pipeline:
                 position=analysis.jobSummary.jobTitle,
                 run_cost_usd=run_cost,
                 vault_path=str(vault_path),
+                application_id=written.application_id,
+                analysis_id=written.analysis_id,
+                company_revision_id=written.company_revision_id,
+                **({"generation_id": written.generation_id} if written.generation_id else {}),
             )
 
             return AnalyzeResponse(
@@ -297,6 +319,7 @@ class Pipeline:
                 cost_usd=run_cost,
                 vault_path=str(vault_path),
                 slug=ObsidianWriter.slug_from_path(vault_path),
+                application_id=written.application_id,
                 letter_generated=cover_letter is not None,
                 outreach_generated=outreach is not None,
             )
