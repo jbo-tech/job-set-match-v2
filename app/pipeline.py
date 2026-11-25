@@ -24,6 +24,7 @@ from app.services.document_loader import DocumentLoader
 from app.models import OutreachResult
 from app.services.obsidian_writer import MissingAnalysisError, ObsidianWriter
 from app.services.offer_analyzer import AnalysisError, OfferAnalyzer
+from app.services.offer_extractor import OfferExtractionError, OfferExtractor
 from app.services.outreach_generator import OutreachGenerator
 from app.services.prompt_loader import PromptLoader
 from app.utils.prompt_version import prompt_fingerprint
@@ -57,6 +58,9 @@ class Pipeline:
         generation_client = create_llm_client(
             llm.models.resolve("generation"), api_keys, llm.providers
         )
+        extraction_client = create_llm_client(
+            llm.models.resolve("extraction"), api_keys, llm.providers
+        )
 
         analysis_prompt = self.prompt_loader.load("analysis")
         analysis_temperature = llm.temperatures.get("analysis", 0.2)
@@ -75,6 +79,14 @@ class Pipeline:
         )
         self.analysis_model = analysis_client.model_id
         self.analysis_temperature = analysis_temperature
+        extraction_prompt = self.prompt_loader.load("extraction")
+        self.offer_extractor = OfferExtractor(
+            extraction_client,
+            prompt=extraction_prompt,
+            temperature=llm.temperatures.get("extraction", 0.0),
+        )
+        # Empreinte propre à la garde : elle ne touche pas `prompt_version` (analyse).
+        self.extraction_prompt_version = prompt_fingerprint(extraction_prompt)
         self.content_fetcher = ContentFetcher()
         self.company_analyzer = CompanyAnalyzer(
             company_client,
@@ -101,7 +113,7 @@ class Pipeline:
         self.obsidian_writer = ObsidianWriter(self.vault_layout)
 
     def _refresh_prompts(self) -> None:
-        """Relit les quatre prompts et recalcule les empreintes.
+        """Relit les cinq prompts et recalcule les empreintes.
 
         Appelé au début de chaque run : une édition de prompt dans le vault
         prend effet sans redémarrage, et l'empreinte enregistrée correspond au
@@ -110,12 +122,15 @@ class Pipeline:
         """
         analysis = self.prompt_loader.load("analysis")
         generation = self.prompt_loader.load("generation")
+        extraction = self.prompt_loader.load("extraction")
         self.offer_analyzer.prompt = analysis
+        self.offer_extractor.prompt = extraction
         self.company_analyzer.prompt = self.prompt_loader.load("company")
         self.cover_letter_generator.prompt = generation
         self.outreach_generator.prompt = self.prompt_loader.load("outreach")
         self.analysis_prompt_version = prompt_fingerprint(analysis)
         self.generation_prompt_version = prompt_fingerprint(generation)
+        self.extraction_prompt_version = prompt_fingerprint(extraction)
 
     async def run(self, request: AnalyzeRequest) -> AnalyzeResponse:
         """Exécute le pipeline complet sur une requête d'analyse."""
@@ -132,6 +147,7 @@ class Pipeline:
                 force_generation=request.force_generation,
                 prompt_version=self.analysis_prompt_version,
                 generation_prompt_version=self.generation_prompt_version,
+                extraction_prompt_version=self.extraction_prompt_version,
                 docs_version=self.doc_loader.fingerprint(),
                 model=self.analysis_model,
                 temperature=self.analysis_temperature,
@@ -154,6 +170,25 @@ class Pipeline:
                     status="deduplicated",
                     slug=self.obsidian_writer.indexed_slug(url_str),
                 )
+
+            # Garde : une page qui n'est pas une offre s'arrête ici, avant tout
+            # appel coûteux (analyse, entreprise, génération) et toute écriture.
+            with recorder.stage("extraction"):
+                metadata = await self.offer_extractor.extract(content, url_str)
+            recorder.set(
+                extraction_is_offer=metadata.est_une_offre,
+                extraction_reason=metadata.raison,
+                extraction_company=metadata.entreprise,
+                extraction_title=metadata.poste,
+                extraction_location=metadata.localisation,
+            )
+            if not metadata.est_une_offre:
+                logger.info("Page hors offre, run arrêté : %s", metadata.raison)
+                recorder.set(
+                    status="not_an_offer",
+                    run_cost_usd=round(get_stats().cost_usd - cost_before, 6),
+                )
+                return AnalyzeResponse(status="not_an_offer", error=metadata.raison)
 
             analysis, pdf_bytes = await self._analyze_and_capture(content, url_str, recorder)
             # À ce stade, seule l'analyse d'offre a coûté (capture PDF gratuite,
@@ -267,6 +302,10 @@ class Pipeline:
             logger.exception("Échec analyse LLM")
             recorder.set(status="error", error=f"AnalysisError: {e}")
             return AnalyzeResponse(status="error", error=str(e))
+        except OfferExtractionError as e:
+            logger.exception("Échec de la garde offre")
+            recorder.set(status="error", error=f"OfferExtractionError: {e}")
+            return AnalyzeResponse(status="error", error=f"Garde « est-ce une offre ? » : {e}")
         except Exception as e:  # pragma: no cover - filet de sécurité
             logger.exception("Erreur pipeline inattendue")
             recorder.set(status="error", error=f"{type(e).__name__}: {e}")

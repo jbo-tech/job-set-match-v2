@@ -56,6 +56,7 @@ class LLMModelsConfig(BaseModel):
     default: str = "claude-sonnet-4-20250514"
     analysis: str = ""
     company: str = ""
+    extraction: str = ""
     generation: str = ""
     outreach: str = ""
 
@@ -67,7 +68,7 @@ class LLMModelsConfig(BaseModel):
 
 # Clés de température admises : celles lues par le pipeline (`company`
 # réutilise la température d'analyse).
-_TEMPERATURE_KEYS = frozenset({"analysis", "company", "generation", "outreach"})
+_TEMPERATURE_KEYS = frozenset({"analysis", "company", "extraction", "generation", "outreach"})
 
 
 class LLMConfig(BaseModel):

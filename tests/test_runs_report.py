@@ -245,3 +245,17 @@ def test_les_lignes_generate_n_entrent_pas_dans_les_agregats(capsys):
     assert "decision=True    3/3" in mixed
     assert "n=3" in mixed
     assert "n=5" not in mixed
+
+
+def test_not_an_offer_est_compte_a_part_des_erreurs(capsys):
+    runs = [
+        _run(),
+        {"status": "not_an_offer", "extraction_is_offer": False, "durations_s": {"total": 1.0}},
+        {"status": "error", "error": "x", "durations_s": {"total": 1.0}},
+    ]
+
+    runs_report.report(runs)
+
+    out = capsys.readouterr().out
+    assert "1 page(s) hors offre" in out
+    assert "error" in out

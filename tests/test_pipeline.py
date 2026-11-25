@@ -13,11 +13,13 @@ from app.models import (
     CareerFitAnalysis,
     CompetitiveProfile,
     JobSummary,
+    OfferMetadata,
     OutreachResult,
     ProfileMatchAssessment,
     ShouldApply,
     StrategicRecommendations,
 )
+from app.llm.protocol import Usage
 from app.pipeline import Pipeline
 from app.services.offer_analyzer import AnalysisError
 
@@ -84,6 +86,15 @@ def pipeline(monkeypatch, app_config):
     )
 
     p = Pipeline(settings, app_config)
+    p.offer_extractor.extract = AsyncMock(
+        return_value=OfferMetadata(
+            est_une_offre=True,
+            raison="Offre de poste détaillée",
+            entreprise="Acme Corp",
+            poste="Data Engineer",
+            localisation="Paris",
+        )
+    )
     p.offer_analyzer.analyze = AsyncMock(return_value=_make_analysis())
     p.content_fetcher.fetch_clean_text = AsyncMock(return_value=None)
     p.content_fetcher.capture_pdf = AsyncMock(return_value=None)
@@ -415,7 +426,7 @@ async def test_content_source_nomme_la_provenance(
 
 
 async def test_prompt_modifie_entre_deux_runs_atteint_le_service(pipeline, tmp_path):
-    prompts = {k: f"V1_{k}" for k in ("analysis", "company", "generation", "outreach")}
+    prompts = {k: f"V1_{k}" for k in ("analysis", "company", "extraction", "generation", "outreach")}
     pipeline.prompt_loader.load = lambda key: prompts[key]
 
     await pipeline.run(_make_request(refresh=True))
@@ -423,6 +434,7 @@ async def test_prompt_modifie_entre_deux_runs_atteint_le_service(pipeline, tmp_p
 
     prompts["analysis"] = "V2_analysis"
     prompts["generation"] = "V2_generation"
+    prompts["extraction"] = "V2_extraction"
     await pipeline.run(_make_request(refresh=True))
 
     assert pipeline.offer_analyzer.prompt == "V2_analysis"
@@ -430,6 +442,8 @@ async def test_prompt_modifie_entre_deux_runs_atteint_le_service(pipeline, tmp_p
     first, second = _run_records(tmp_path)
     assert first["prompt_version"] != second["prompt_version"]
     assert first["generation_prompt_version"] != second["generation_prompt_version"]
+    assert first["extraction_prompt_version"] != second["extraction_prompt_version"]
+    assert pipeline.offer_extractor.prompt == "V2_extraction"
 
 
 async def test_docs_version_is_recorded_in_the_run_line(pipeline, tmp_path):
@@ -652,3 +666,62 @@ async def test_run_porte_fermee_sans_force_ne_genere_pas(pipeline, tmp_path):
     (record,) = _run_records(tmp_path)
     assert "generation_reason" not in record
     assert record["force_generation"] is False
+
+
+# ------------------------------------------------------------ garde « offre ? »
+
+
+def _not_an_offer() -> OfferMetadata:
+    return OfferMetadata(est_une_offre=False, raison="Article de blog Tekkit")
+
+
+async def test_page_hors_offre_arrete_le_run_sans_ecriture(pipeline, tmp_path):
+    pipeline.offer_extractor.extract = AsyncMock(return_value=_not_an_offer())
+
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "not_an_offer"
+    assert response.error == "Article de blog Tekkit"
+    pipeline.offer_analyzer.analyze.assert_not_called()
+    pipeline.company_analyzer.analyze.assert_not_called()
+    pipeline.cover_letter_generator.generate.assert_not_called()
+    pipeline.outreach_generator.generate.assert_not_called()
+    assert not pipeline.obsidian_writer.url_already_analyzed("https://example.com/job/1")
+    assert not pipeline.obsidian_writer.companies_dir.exists()
+    row = _run_records(tmp_path)[0]
+    assert row["status"] == "not_an_offer"
+    assert row["extraction_is_offer"] is False
+    assert row["extraction_reason"] == "Article de blog Tekkit"
+
+
+async def test_offre_consigne_les_champs_extraction(pipeline, tmp_path):
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "success"
+    row = _run_records(tmp_path)[0]
+    assert row["extraction_is_offer"] is True
+    assert row["extraction_company"] == "Acme Corp"
+    assert row["extraction_title"] == "Data Engineer"
+    assert row["extraction_location"] == "Paris"
+    assert row["extraction_prompt_version"]
+    assert "extraction" in row["durations_s"]
+
+
+async def test_extraction_json_invalide_donne_une_erreur_explicite(pipeline, tmp_path):
+    pipeline.offer_extractor.client.complete = AsyncMock(
+        return_value=SimpleNamespace(
+            text='{"est_une_offre": true, "raison": "ok", "inconnu": 1}',
+            stop_reason="end_turn",
+            usage=Usage(),
+            model="claude-test",
+        )
+    )
+    # Retire le mock d'instance : l'extracteur réel reprend la main.
+    del pipeline.offer_extractor.extract
+
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "error"
+    assert "Garde" in response.error
+    pipeline.offer_analyzer.analyze.assert_not_called()
+    assert _run_records(tmp_path)[0]["status"] == "error"
