@@ -46,8 +46,18 @@ class OfferAnalyzer:
         self.max_tokens = max_tokens
         self.temperature = temperature
 
-    async def analyze(self, content: str, url: str) -> AnalysisResult:
-        """Envoie l'offre au LLM et retourne le résultat parsé."""
+    async def analyze(
+        self, content: str, url: str, company_report: str | None = None
+    ) -> AnalysisResult:
+        """Envoie l'offre au LLM et retourne le résultat parsé.
+
+        `company_report` (optionnel) : fiche entreprise insérée avant le prompt,
+        dans le message user (le préfixe système reste partagé et mis en cache).
+        Absent, le message est identique à celui d'avant ce paramètre.
+        """
+        company_section = (
+            f"## Fiche entreprise\n\n{company_report}\n\n" if company_report else ""
+        )
         response = await self.client.complete(
             messages=[
                 {
@@ -55,6 +65,7 @@ class OfferAnalyzer:
                     "content": (
                         f"URL de l'offre : {url}\n\n"
                         f"Contenu de l'offre :\n{content}\n\n"
+                        f"{company_section}"
                         f"{self.prompt}"
                     ),
                 }
