@@ -222,7 +222,7 @@ class OutreachResult(BaseModel):
 class AnalyzeResponse(BaseModel):
     """Réponse synthétique pour le popup du plugin."""
 
-    status: str = Field(..., description="success | deduplicated | error")
+    status: str = Field(..., description="success | deduplicated | not_an_offer | error")
     company: str | None = None
     position: str | None = None
     decision: bool | None = None
@@ -234,6 +234,18 @@ class AnalyzeResponse(BaseModel):
     letter_generated: bool | None = None
     outreach_generated: bool | None = None
     error: str | None = None
+
+
+class OfferMetadata(BaseModel):
+    """Verdict de la garde « est-ce une offre ? » et métadonnées extraites."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    est_une_offre: bool
+    raison: str
+    entreprise: str | None = None
+    poste: str | None = None
+    localisation: str | None = None
 
 
 class GenerateRequest(BaseModel):

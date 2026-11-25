@@ -69,7 +69,7 @@ class PromptLoader:
         self._cache: dict[str, tuple[tuple | None, str]] = {}
 
     def load(self, key: str) -> str:
-        """Retourne le prompt pour `key` (analysis, company, generation, outreach).
+        """Retourne le prompt pour `key` (analysis, company, extraction, generation, outreach).
 
         Clé déclarée : le fichier est relu seulement si sa signature a changé
         (un `stat()` par appel). Clé non déclarée : constante Python.
@@ -122,6 +122,7 @@ class PromptLoader:
         from app.prompts import (
             ANALYSIS_PROMPT,
             COMPANY_PROMPT,
+            EXTRACTION_PROMPT,
             GENERATION_PROMPT,
             OUTREACH_PROMPT,
         )
@@ -129,6 +130,7 @@ class PromptLoader:
         fallbacks = {
             "analysis": ANALYSIS_PROMPT,
             "company": COMPANY_PROMPT,
+            "extraction": EXTRACTION_PROMPT,
             "generation": GENERATION_PROMPT,
             "outreach": OUTREACH_PROMPT,
         }

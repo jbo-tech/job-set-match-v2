@@ -56,3 +56,27 @@ def test_unknown_key_in_temperatures_rejected(tmp_path):
     message = str(exc_info.value)
     assert "generatoin" in message
     assert "analysis" in message and "generation" in message and "outreach" in message
+
+
+def test_extraction_accepted_in_models_and_temperatures(tmp_path):
+    raw = _raw_example(tmp_path)
+    raw["llm"]["models"]["extraction"] = "claude-haiku-test"
+    raw["llm"]["temperatures"]["extraction"] = 0.0
+    config = AppConfig(**raw)
+
+    assert config.llm.models.resolve("extraction") == "claude-haiku-test"
+    assert config.llm.temperatures["extraction"] == 0.0
+
+
+def test_extraction_model_falls_back_to_default(tmp_path):
+    config = AppConfig(**_raw_example(tmp_path))
+
+    assert config.llm.models.extraction == ""
+    assert config.llm.models.resolve("extraction") == config.llm.models.default
+
+
+def test_unknown_key_in_models_still_rejected(tmp_path):
+    raw = _raw_example(tmp_path)
+    raw["llm"]["models"]["extractoin"] = "x"
+    with pytest.raises(ValidationError, match="extractoin"):
+        AppConfig(**raw)

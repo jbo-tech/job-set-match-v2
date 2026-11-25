@@ -192,6 +192,10 @@ def report(all_runs: list[dict]) -> None:
     for status, count in statuses.most_common():
         print(f"  {status:<14} {count}")
 
+    not_offer = statuses.get("not_an_offer", 0)
+    if not_offer:
+        print(f"\n  {not_offer} page(s) hors offre (not_an_offer), distinctes des erreurs")
+
     if case_runs:
         print("\n--- Cas de couverture (hors agrégats)")
         for r in case_runs:

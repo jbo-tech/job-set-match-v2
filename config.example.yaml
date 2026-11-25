@@ -28,7 +28,7 @@ vault:
       path: 01_Profilage/Personnalite.md
       cache: true
 
-  # Prompts : une clé par prompt (analysis, company, generation, outreach), chemin
+  # Prompts : une clé par prompt (analysis, company, extraction, generation, outreach), chemin
   # relatif au vault, par exemple :
   #   prompts:
   #     analysis: _prompts/analysis.md
@@ -71,6 +71,7 @@ llm:
     default: claude-sonnet-4-20250514
     analysis: ""
     company: ""
+    extraction: ""  # garde « est-ce une offre ? » : un petit modèle suffit
     generation: ""
     outreach: ""
 
@@ -78,6 +79,7 @@ llm:
   #   analysis   — scoring de l'offre, on veut de la cohérence → basse
   #   generation — lettre de motivation, on veut du style → élevée
   #   outreach   — accroche LinkedIn / email, intermédiaire
+  #   extraction — garde « est-ce une offre ? », absente = 0.0
   temperatures:
     analysis: 0.2
     generation: 0.7
