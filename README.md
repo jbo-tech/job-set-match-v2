@@ -81,7 +81,7 @@ uv run python -m app.main https://example.com/offre offre.txt --temperature 0.5
 uv run python -m app.main generate "<slug>"
 ```
 
-`generate` produit la lettre et l'outreach depuis l'analyse persistee (`{slug}.analyse.json`), quelle que soit la decision du modele. Les analyses anterieures au 2026-11-24 n'ont pas de JSON et demandent une reanalyse `--refresh`.
+`generate` produit la lettre et l'outreach depuis l'analyse persistee (`{slug}.analyse.json`), quelle que soit la decision du modele. Les analyses anterieures au 2026-11-24 n'ont pas de JSON et demandent une reanalyse `--refresh`. Les analyses ecrites en dossier de candidature ne sont pas encore relues par `generate` (prochaine etape).
 
 ### Plugin Firefox
 
@@ -339,14 +339,19 @@ URL + contenu (plugin ou CLI)
   │         ├─ Generation lettre de motivation (LLM)
   │         └─ Generation outreach (LLM) → LinkedIn, email, suggestions CV
   │
-  └─ Ecriture vault Obsidian
-       ├─ {slug}.offre.md      (contenu brut + frontmatter)
-       ├─ {slug}.analyse.md    (scoring + recommandations)
-       ├─ {slug}.analyse.json  (analyse persistee, relue par generate)
-       ├─ {slug}.lettre.md     (lettre + accroche LinkedIn + email intro + suggestions CV)
-       ├─ {slug}.pdf           (si capture reussie)
+  └─ Ecriture vault Obsidian : un dossier par candidature, 03_Applications/{slug}/
+       ├─ {slug} - Offre.md        (contenu brut + frontmatter)
+       ├─ {slug} - Analyse.md      (scoring + recommandations)
+       ├─ {slug} - Candidature.md  (suivi : decision, statut, projections ;
+       │                            lettre, accroche LinkedIn, email, suggestions CV
+       │                            en sections balisees ; journal)
+       ├─ annexes/Offre.pdf        (si capture reussie)
+       ├─ annexes/analyses/{analysis_id}.json   (analyse persistee)
+       ├─ annexes/documents/{generation_id}.json (si documents generes)
        └─ 02_Companies/{entreprise}.md (si nouvelle)
 ```
+
+Une reanalyse (`--refresh`) d'un dossier existant archive l'ancienne `Analyse.md` dans `annexes/analyses/`, met a jour les seules projections de `Candidature.md` et conserve les champs et le texte saisis a la main. L'ancien format a plat (`{slug}.offre.md`, `.analyse.md`, `.lettre.md`) n'est plus ecrit ; il reste reconnu pour la deduplication, et `generate` le lit encore.
 
 La garde utilise le prompt `extraction`, le modele `llm.models.extraction` (repli sur `default`) et la temperature `extraction`. Une page rejetee ne declenche ni analyse, ni recherche entreprise, ni generation, ni ecriture dans le vault.
 

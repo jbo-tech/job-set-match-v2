@@ -21,6 +21,7 @@ from app.models import (
 )
 from app.llm.protocol import Usage
 from app.pipeline import Pipeline
+from app.services.obsidian_writer import ObsidianWriter
 from app.services.offer_analyzer import AnalysisError
 
 
@@ -213,17 +214,16 @@ async def test_run_reussi_ecrit_une_ligne_mesuree(pipeline, tmp_path):
     assert record["company_empty_results"] == 0
 
 
-async def test_vault_path_pointe_le_fichier_analyse(pipeline, tmp_path):
-    """La ligne de run et la réponse portent le fichier .analyse.md, pas le dossier.
+async def test_vault_path_pointe_candidature_md(pipeline, tmp_path):
+    """La ligne de run et la réponse portent `Candidature.md`, pas le dossier.
 
-    C'est ce fichier qui porte le `status` mis à jour à la main dans Obsidian —
-    la seule vérité terrain du projet. Un `vault_path` de dossier serait inutilisable
-    pour la retrouver.
+    C'est la note de suivi (`status`, `decision_humaine`) : la vérité terrain
+    du projet se retrouve depuis `runs.jsonl` par ce chemin.
     """
     response = await pipeline.run(_make_request())
 
     assert response.vault_path is not None
-    assert response.vault_path.endswith(".analyse.md")
+    assert response.vault_path.endswith(" - Candidature.md")
     assert Path(response.vault_path).exists()
 
     (record,) = _run_records(tmp_path)
@@ -514,9 +514,17 @@ async def test_no_company_report_records_zero_context(pipeline, tmp_path):
 
 
 async def _analyse_gate_closed(pipeline):
-    """Analyse dont la porte est fermée : le run écrit l'analyse, pas de lettre."""
+    """Analyse dont la porte est fermée, dans l'ancien format à plat.
+
+    `Pipeline.generate` (v1) ne lit que le JSON à plat, que le run n'écrit plus :
+    le fichier à plat est donc posé à la main, à côté du dossier écrit par le run.
+    """
     response = await pipeline.run(_make_request())
     assert response.status == "success"
+    flat = pipeline.obsidian_writer.write(
+        _make_analysis(), url="https://example.com/job/1", offer_content="x" * 300
+    )
+    assert ObsidianWriter.slug_from_path(flat) == response.slug
     assert not list(pipeline.obsidian_writer.apps_dir.glob("*.lettre*.md"))
     return response.slug
 
@@ -639,7 +647,8 @@ async def test_run_force_generation_porte_fermee_ecrit_la_lettre(pipeline, tmp_p
     assert response.status == "success"
     assert response.letter_generated is True
     assert response.outreach_generated is True
-    assert list(pipeline.obsidian_writer.apps_dir.glob("*.lettre*.md"))
+    (candidature,) = pipeline.obsidian_writer.apps_dir.glob("*/* - Candidature.md")
+    assert "<!-- jsm:section letter -->" in candidature.read_text(encoding="utf-8")
     (record,) = _run_records(tmp_path)
     assert record["gate_passed"] is False
     assert record["generation_reason"] == "human_request"
@@ -746,3 +755,105 @@ async def test_run_journalise_pdf_source_url_sans_html(pipeline, tmp_path):
     )
     (record,) = _run_records(tmp_path)
     assert record["pdf_source"] == "url"
+
+
+# ------------------------------------------------------------ dossier de candidature
+
+
+def _dossier(pipeline) -> Path:
+    (candidature,) = pipeline.obsidian_writer.apps_dir.glob("*/* - Candidature.md")
+    return candidature
+
+
+async def test_run_ecrit_le_dossier_et_journalise_les_identifiants(pipeline, tmp_path):
+    response = await pipeline.run(_make_request())
+
+    candidature = _dossier(pipeline)
+    folder = candidature.parent
+    assert response.vault_path == str(candidature)
+    assert response.slug == folder.name
+    assert {p.name for p in folder.iterdir()} == {
+        f"{folder.name} - Offre.md",
+        f"{folder.name} - Analyse.md",
+        f"{folder.name} - Candidature.md",
+        "annexes",
+    }
+    assert not list(pipeline.obsidian_writer.apps_dir.glob("*.md"))
+    (record,) = _run_records(tmp_path)
+    assert record["application_id"] == response.application_id
+    assert record["analysis_id"] and record["company_revision_id"]
+    assert "generation_id" not in record
+    assert (folder / "annexes" / "analyses" / f"{record['analysis_id']}.json").exists()
+
+
+async def test_run_company_en_echec_marque_l_analyse_partielle(pipeline, tmp_path):
+    pipeline.company_analyzer.analyze = AsyncMock(return_value=(None, {}))
+
+    await pipeline.run(_make_request())
+
+    assert "analysis_completeness: partial" in _dossier(pipeline).read_text(encoding="utf-8")
+    (record,) = _run_records(tmp_path)
+    assert record["company_revision_id"] is None
+
+
+async def test_run_generation_ecrit_les_sections_et_le_json(pipeline, tmp_path):
+    response = await _run_with_generation(pipeline)
+
+    text = _dossier(pipeline).read_text(encoding="utf-8")
+    assert "<!-- jsm:section letter -->" in text
+    (record,) = _run_records(tmp_path)
+    assert f"current_generation_id: {record['generation_id']}" in text
+    documents = _dossier(pipeline).parent / "annexes" / "documents"
+    generation = json.loads(
+        (documents / f"{record['generation_id']}.json").read_text(encoding="utf-8")
+    )
+    assert set(generation["prompt_versions"]) == {"analysis", "generation", "outreach"}
+    assert response.application_id == record["application_id"]
+
+
+async def test_dedup_voit_une_offre_a_plat(pipeline):
+    pipeline.obsidian_writer.write(
+        _make_analysis(), url="https://example.com/job/1", offer_content="x" * 300
+    )
+    pipeline.obsidian_writer = ObsidianWriter(pipeline.vault_layout)
+
+    response = await pipeline.run(_make_request())
+
+    assert response.status == "deduplicated"
+    assert response.slug and response.application_id is None
+    pipeline.offer_analyzer.analyze.assert_not_called()
+
+
+async def test_dedup_d_un_dossier_porte_l_application_id(pipeline):
+    first = await pipeline.run(_make_request())
+    pipeline.obsidian_writer = ObsidianWriter(pipeline.vault_layout)
+
+    second = await pipeline.run(_make_request())
+
+    assert second.status == "deduplicated"
+    assert second.application_id == first.application_id
+
+
+async def test_refresh_conserve_les_documents_existants_sans_les_regenerer(pipeline, tmp_path):
+    await _run_with_generation(pipeline)
+    pipeline.cover_letter_generator.generate.reset_mock()
+    pipeline.outreach_generator.generate.reset_mock()
+    before = _dossier(pipeline).read_text(encoding="utf-8")
+
+    response = await pipeline.run(_make_request(refresh=True))
+
+    assert response.status == "success"
+    pipeline.cover_letter_generator.generate.assert_not_called()
+    pipeline.outreach_generator.generate.assert_not_called()
+    after = _dossier(pipeline).read_text(encoding="utf-8")
+    assert "jsm:section letter" in after
+    assert after.count("réanalyse.") == 1 and before.count("réanalyse.") == 0
+    assert _run_records(tmp_path)[-1]["generation_skipped"] == "documents_exist"
+
+
+async def test_page_hors_offre_n_ecrit_aucun_dossier(pipeline):
+    pipeline.offer_extractor.extract = AsyncMock(return_value=_not_an_offer())
+
+    await pipeline.run(_make_request())
+
+    assert not pipeline.obsidian_writer.apps_dir.exists()

@@ -1,26 +1,45 @@
 """Écriture des résultats d'analyse dans le vault Obsidian.
 
-Crée 5 artefacts plats dans `{vault_root}/{paths.applications}/` :
-  {slug}.offre.md, {slug}.analyse.md, {slug}.analyse.json, {slug}.lettre.md, {slug}.pdf
+Une analyse écrit le dossier de candidature `{vault_root}/{paths.applications}/{slug}/`
+(`write_application`, voir docs/proposition-structure.md §5) : Offre.md, Analyse.md,
+Candidature.md (suivi + lettre et outreach) et `annexes/` (PDF, JSON d'analyse et de
+génération). L'ancien format à plat (`write`, `write_documents`) n'est plus écrit
+par une analyse ; il reste lu (index d'URL) et sert encore `Pipeline.generate`.
 
 Slug : `{Entreprise} - {Poste} - {YYYY-MM-DD}` (espaces et accents préservés).
 
 Garde-fous :
 - Slugification des segments (vault_slug)
 - Vérification path traversal via Path.resolve()
-- Cache anti-redondance par URL (scan des *.offre.md existants)
-- Versioning analyse (.analyse.v2.md, .v3.md…)
+- Cache anti-redondance par URL (scan des *.offre.md à plat et des dossiers)
+- Format à plat : versioning analyse (.analyse.v2.md, .v3.md…)
 """
 
 import hashlib
 import logging
 import re
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 
 import yaml
 
-from app.models import AnalysisResult, OutreachResult, PersistedAnalysis
+from app.application_layout import (
+    _FRONTMATTER_RE,
+    ApplicationPaths,
+    read_application_note,
+    render_application_note,
+)
+from app.models import (
+    AnalysisResult,
+    ApplicationNote,
+    CvSuggestions,
+    OutreachResult,
+    PersistedAnalysis,
+    PersistedAnalysisV2,
+    PersistedGeneration,
+)
+from app.utils.ids import company_revision_id, new_application_id, new_revision_id
 from app.utils.paths import ensure_within, vault_slug
 from app.vault_layout import VaultLayout
 
@@ -29,11 +48,35 @@ logger = logging.getLogger(__name__)
 # Clés de métadonnées acceptées dans le frontmatter du rapport d'entreprise.
 _COMPANY_META_KEYS = ("secteur", "taille", "maturite_data", "score_culture")
 _COMPANY_SIZES = ("TPE", "PME", "ETI", "grand groupe")
-_FRONTMATTER_RE = re.compile(r"\A\s*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
+
+
+# Début de tout marqueur de section de document dans `Candidature.md`.
+SECTION_MARKER = "<!-- jsm:section "
+_JOURNAL_RE = re.compile(r"^## Journal[ \t]*$", re.MULTILINE)
 
 
 class MissingAnalysisError(Exception):
     """Aucun JSON d'analyse persisté pour ce slug."""
+
+
+@dataclass(frozen=True)
+class _IndexedOffer:
+    """Offre déjà présente au vault : à plat (`application_id` None) ou en dossier."""
+
+    slug: str
+    path: Path
+    application_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ApplicationWrite:
+    """Résultat de `write_application` : chemins et identifiants du dossier écrit."""
+
+    candidature_path: Path
+    application_id: str
+    analysis_id: str
+    company_revision_id: str | None
+    generation_id: str | None
 
 
 class ObsidianWriter:
@@ -43,22 +86,38 @@ class ObsidianWriter:
         self.vault_root = layout.vault_root
         self.apps_dir = self.vault_root / layout.paths.applications
         self.companies_dir = self.vault_root / layout.paths.companies
-        self._url_index: dict[str, Path] = {}
+        self._url_index: dict[str, _IndexedOffer] = {}
         self._build_url_index()
 
     def _build_url_index(self) -> None:
-        """Construit l'index URL → fichier offre au démarrage (scan unique)."""
+        """Construit l'index URL → offre au démarrage (scan unique).
+
+        Voit l'ancien format à plat (`{slug}.offre.md`) et les dossiers
+        (`{slug}/{slug} - Offre.md`) : une offre déjà analysée reste dédupliquée.
+        """
         if not self.apps_dir.exists():
             return
         for offre_file in self.apps_dir.glob("*.offre.md"):
-            try:
-                fm = self._read_frontmatter(offre_file)
-                if fm and fm.get("url"):
-                    self._url_index[fm["url"]] = offre_file
-            except Exception:
-                continue
+            self._index_offer(offre_file, self.slug_from_path(offre_file))
+        for offre_file in self.apps_dir.glob("*/* - Offre.md"):
+            slug = offre_file.parent.name
+            if offre_file.name == f"{slug} - Offre.md":
+                self._index_offer(offre_file, slug)
         if self._url_index:
             logger.info("Index URL chargé : %d offres existantes", len(self._url_index))
+
+    def _index_offer(self, offre_file: Path, slug: str) -> None:
+        """Indexe une offre par son URL ; un fichier illisible est ignoré."""
+        try:
+            fm = self._read_frontmatter(offre_file)
+            if fm and fm.get("url"):
+                folder = offre_file.name.endswith(" - Offre.md")
+                application_id = fm.get("application_id") if folder else None
+                self._url_index[fm["url"]] = _IndexedOffer(
+                    slug, offre_file, application_id
+                )
+        except Exception:
+            return
 
     def company_exists(self, company_name: str) -> bool:
         """Vérifie si une fiche entité existe déjà pour cette entreprise."""
@@ -69,13 +128,31 @@ class ObsidianWriter:
 
     @staticmethod
     def slug_from_path(path: Path) -> str:
-        """Dérive le slug d'un fichier `{slug}.offre.md` ou `{slug}.analyse[.vN].md`."""
-        return re.sub(r"\.(offre|analyse)(\.v\d+)?\.(md|json)$", "", path.name)
+        """Dérive le slug d'un fichier à plat (`{slug}.offre.md`, `{slug}.analyse[.vN].md`)
+        ou d'une note de dossier (`{slug} - Offre|Analyse|Candidature.md`)."""
+        name = re.sub(r"\.(offre|analyse)(\.v\d+)?\.(md|json)$", "", path.name)
+        return re.sub(r" - (Offre|Analyse|Candidature)\.md$", "", name)
 
     def indexed_slug(self, url: str) -> str | None:
         """Slug de l'offre déjà indexée pour cette URL, None si inconnue."""
-        path = self._url_index.get(url)
-        return self.slug_from_path(path) if path else None
+        entry = self._url_index.get(url)
+        return entry.slug if entry else None
+
+    def indexed_application_id(self, url: str) -> str | None:
+        """`application_id` de l'offre indexée, None si inconnue ou à plat."""
+        entry = self._url_index.get(url)
+        return entry.application_id if entry else None
+
+    def has_documents(self, url: str) -> bool:
+        """Vrai si le dossier indexé pour cette URL porte déjà des sections de documents."""
+        entry = self._url_index.get(url)
+        if entry is None or entry.application_id is None:
+            return False
+        paths = ApplicationPaths(self.apps_dir, entry.slug)
+        if not paths.candidature_md.exists():
+            return False
+        _, body = read_application_note(paths.candidature_md)
+        return SECTION_MARKER in body
 
     def read_analysis(self, slug: str) -> PersistedAnalysis:
         """Relit le JSON d'analyse de plus haute version (v2 > base).
@@ -145,12 +222,7 @@ class ObsidianWriter:
         est écrit en version (`{Entreprise}.v2.md`, `.v3.md`…).
         """
         offer_date = offer_date or date.today()
-        company = vault_slug(result.jobSummary.jobCompany, max_length=80)
-        position = vault_slug(result.jobSummary.jobTitle, max_length=80)
-        slug = f"{company} - {position} - {offer_date.isoformat()}"
-        if company == "unknown" or position == "unknown":
-            short_hash = hashlib.sha256(url.encode()).hexdigest()[:4]
-            slug = f"{slug}-{short_hash}"
+        slug = _make_slug(result, url, offer_date)
 
         self.apps_dir.mkdir(parents=True, exist_ok=True)
         ensure_within(self.apps_dir / slug, self.vault_root)
@@ -182,6 +254,179 @@ class ObsidianWriter:
         logger.info("Écriture vault : %s", analyse_path)
         return analyse_path
 
+    def write_application(
+        self,
+        result: AnalysisResult,
+        url: str,
+        offer_content: str = "",
+        company_report: str | None = None,
+        company_context: str | None = None,
+        cover_letter: str | None = None,
+        outreach: OutreachResult | None = None,
+        pdf_bytes: bytes | None = None,
+        offer_date: date | None = None,
+        analysis_meta: dict | None = None,
+        prompt_versions: dict[str, str] | None = None,
+        refresh: bool = False,
+        origin: str = "plugin",
+        analysis_partial: bool = False,
+    ) -> ApplicationWrite:
+        """Écrit le dossier de candidature `{apps}/{slug}/` (§5, §6, §9).
+
+        Nouvelle offre : Offre.md, Analyse.md, Candidature.md, JSON d'analyse,
+        PDF, et sections de documents (+ JSON de génération) si fournis.
+
+        `refresh` sur un dossier existant (retrouvé par son URL) : nouvelle
+        analyse (l'ancienne `Analyse.md` est archivée sous son identifiant),
+        mise à jour des seules projections de `Candidature.md`, une ligne de
+        journal ajoutée ; champs humains et corps sont conservés, `Offre.md`
+        aussi. Si `Candidature.md` porte déjà des sections de documents, les
+        documents fournis sont ignorés (la régénération est une autre étape).
+
+        `company_report` : fiche fraîche à écrire dans 02_Companies.
+        `company_context` : fiche réellement utilisée (fraîche ou du vault),
+        dont l'empreinte devient `company_revision_id`.
+        `analysis_partial` : l'étape entreprise a échoué.
+        """
+        today = offer_date or date.today()
+        known = self._url_index.get(url) if refresh else None
+        known_slug = known.slug if known and known.application_id else None
+        slug = known_slug or _make_slug(result, url, today)
+        self.apps_dir.mkdir(parents=True, exist_ok=True)
+        paths = ApplicationPaths(self.apps_dir, slug)
+        if known_slug is None and paths.candidature_md.exists():
+            # Autre offre, même entreprise, même poste, même jour.
+            slug = f"{slug}-{hashlib.sha256(url.encode()).hexdigest()[:4]}"
+            paths = ApplicationPaths(self.apps_dir, slug)
+            if paths.candidature_md.exists():
+                raise FileExistsError(f"Dossier déjà existant : {paths.folder}")
+
+        previous: tuple[ApplicationNote, str] | None = None
+        if paths.candidature_md.exists():
+            previous = read_application_note(paths.candidature_md)
+        application_id = previous[0].application_id if previous else new_application_id()
+        analysis_id = new_revision_id()
+        company_revision = company_revision_id(company_context) if company_context else None
+
+        paths.analyses_dir.mkdir(parents=True, exist_ok=True)
+        if previous is not None and paths.analyse_md.exists():
+            archive = paths.analysis_md(previous[0].current_analysis_id)
+            if archive.exists():
+                raise FileExistsError(f"Archive d'analyse déjà existante : {archive}")
+            paths.analyse_md.replace(archive)
+
+        meta = analysis_meta or {}
+        persisted = PersistedAnalysisV2(
+            application_id=application_id,
+            analysis_id=analysis_id,
+            company_revision_id=company_revision,
+            slug=slug,
+            url=url,
+            analyzed_at=today,
+            prompt_version=meta.get("prompt_version"),
+            docs_version=meta.get("docs_version"),
+            analysis=result,
+            offer_content=offer_content or result.offerContent,
+        )
+        paths.analysis_json(analysis_id).write_text(
+            persisted.model_dump_json(indent=2), encoding="utf-8"
+        )
+        frontmatter = {
+            **self._analyse_frontmatter(slug, result, today, analysis_meta),
+            "application_id": application_id,
+            "analysis_id": analysis_id,
+            "company_revision_id": company_revision,
+        }
+        self._write_md(
+            paths.analyse_md,
+            frontmatter,
+            _render_analyse_body(result, offer_note=f"{slug} - Offre"),
+        )
+
+        if pdf_bytes and not paths.pdf.exists():
+            paths.annexes.mkdir(parents=True, exist_ok=True)
+            paths.pdf.write_bytes(pdf_bytes)
+
+        sections = _render_document_sections(cover_letter, outreach)
+        if sections and previous is not None and SECTION_MARKER in previous[1]:
+            logger.warning(
+                "Documents déjà présents dans %s : non régénérés (réanalyse)",
+                paths.candidature_md.name,
+            )
+            sections = []
+        generation_id = None
+        if sections:
+            generation_id = new_revision_id()
+            generation = PersistedGeneration(
+                generation_id=generation_id,
+                application_id=application_id,
+                analysis_id=analysis_id,
+                company_revision_id=company_revision,
+                letter=cover_letter,
+                outreach=outreach,
+                prompt_versions=prompt_versions or {},
+                docs_version=meta.get("docs_version"),
+                generated_at=datetime.now(),
+            )
+            paths.documents_dir.mkdir(parents=True, exist_ok=True)
+            paths.generation_json(generation_id).write_text(
+                generation.model_dump_json(indent=2), encoding="utf-8"
+            )
+
+        js = result.jobSummary
+        should_apply = result.strategicRecommendations.shouldApply
+        projections = {
+            "decision_modele": should_apply.decision,
+            "score_chance": should_apply.chanceRating,
+            "current_analysis_id": analysis_id,
+            "company_revision_id": company_revision,
+            "analysis_completeness": "partial" if analysis_partial else "complete",
+        }
+        if previous is None:
+            note = ApplicationNote(
+                application_id=application_id,
+                entreprise=js.jobCompany,
+                poste=js.jobTitle,
+                source_url=url,
+                current_generation_id=generation_id,
+                **projections,
+            )
+            body = f"\n# Candidature : {js.jobCompany}, {js.jobTitle}\n\n"
+            if sections:
+                body += "\n\n".join(sections) + "\n\n"
+            origin_label = "en ligne de commande" if origin == "cli" else "depuis Firefox"
+            body += f"## Journal\n\n- {today:%Y-%m-%d} : offre capturée {origin_label}.\n"
+        else:
+            note, body = previous
+            if generation_id is not None:
+                projections["current_generation_id"] = generation_id
+                body = _insert_before_journal(body, "\n\n".join(sections))
+            note = note.model_copy(update=projections)
+            body = _append_journal_line(body, f"- {today:%Y-%m-%d} : réanalyse.")
+        paths.candidature_md.write_text(
+            render_application_note(note, body), encoding="utf-8"
+        )
+
+        if company_report:
+            self._write_company_md(js.jobCompany, company_report, today, refresh=refresh)
+
+        # Offre.md en dernier : c'est lui qui alimente l'index d'URL.
+        if not paths.offre_md.exists():
+            offre_fm, offre_body = self._offre_note(slug, result, url, offer_content, today)
+            self._write_md(
+                paths.offre_md, {**offre_fm, "application_id": application_id}, offre_body
+            )
+        self._url_index[url] = _IndexedOffer(slug, paths.offre_md, application_id)
+
+        logger.info("Écriture dossier : %s", paths.folder)
+        return ApplicationWrite(
+            candidature_path=paths.candidature_md,
+            application_id=application_id,
+            analysis_id=analysis_id,
+            company_revision_id=company_revision,
+            generation_id=generation_id,
+        )
+
     def _write_offre_md(
         self,
         slug: str,
@@ -195,6 +440,19 @@ class ObsidianWriter:
             logger.info("offre.md déjà existant, skip : %s", target.name)
             return
 
+        frontmatter, body = self._offre_note(slug, result, url, offer_content, offer_date)
+        self._write_md(target, frontmatter, body)
+        self._url_index[url] = _IndexedOffer(slug, target)
+
+    def _offre_note(
+        self,
+        slug: str,
+        result: AnalysisResult,
+        url: str,
+        offer_content: str,
+        offer_date: date,
+    ) -> tuple[dict, str]:
+        """Frontmatter et corps de l'offre, communs au format à plat et au dossier."""
         js = result.jobSummary
         company_link = f"[[{self.companies_dir.name}/{vault_slug(js.jobCompany)}]]"
         frontmatter = {
@@ -210,8 +468,7 @@ class ObsidianWriter:
         body = f"# [{js.jobCompany}] {js.jobTitle}\n\n"
         body += f"{company_link} — {js.jobLocation}\n\n"
         body += offer_content or result.offerContent or ""
-        self._write_md(target, frontmatter, body)
-        self._url_index[url] = target
+        return frontmatter, body
 
     def _write_analyse_md(
         self,
@@ -225,6 +482,18 @@ class ObsidianWriter:
         if target.exists():
             target = self._next_version(self.apps_dir / f"{slug}.analyse")
 
+        frontmatter = self._analyse_frontmatter(slug, result, offer_date, analysis_meta)
+        self._write_md(target, frontmatter, _render_analyse_body(result))
+        return target
+
+    def _analyse_frontmatter(
+        self,
+        slug: str,
+        result: AnalysisResult,
+        offer_date: date,
+        analysis_meta: dict | None,
+    ) -> dict:
+        """Frontmatter de l'analyse, commun au format à plat et au dossier."""
         js = result.jobSummary
         sr = result.strategicRecommendations
         company_link = f"[[{self.companies_dir.name}/{vault_slug(js.jobCompany)}]]"
@@ -248,9 +517,7 @@ class ObsidianWriter:
             for key in ("prompt_version", "model", "temperature", "cost_usd"):
                 if analysis_meta.get(key) is not None:
                     frontmatter[key] = analysis_meta[key]
-        body = _render_analyse_body(result)
-        self._write_md(target, frontmatter, body)
-        return target
+        return frontmatter
 
     @staticmethod
     def _write_analyse_json(
@@ -450,6 +717,66 @@ class ObsidianWriter:
         path.write_text(content, encoding="utf-8")
 
 
+def _make_slug(result: AnalysisResult, url: str, offer_date: date) -> str:
+    """Slug `{Entreprise} - {Poste} - {YYYY-MM-DD}` ; suffixe d'URL si un segment est inconnu."""
+    company = vault_slug(result.jobSummary.jobCompany, max_length=80)
+    position = vault_slug(result.jobSummary.jobTitle, max_length=80)
+    slug = f"{company} - {position} - {offer_date.isoformat()}"
+    if company == "unknown" or position == "unknown":
+        short_hash = hashlib.sha256(url.encode()).hexdigest()[:4]
+        slug = f"{slug}-{short_hash}"
+    return slug
+
+
+def _section(name: str, heading: str, content: str) -> str:
+    """Section de document délimitée par des marqueurs stables (§9.2)."""
+    return (
+        f"{SECTION_MARKER}{name} -->\n## {heading}\n\n{content.strip()}\n"
+        f"<!-- jsm:end {name} -->"
+    )
+
+
+def _render_document_sections(
+    cover_letter: str | None, outreach: OutreachResult | None
+) -> list[str]:
+    """Sections `letter`, `linkedin`, `email`, `cv` de `Candidature.md` (celles qui ont un contenu)."""
+    sections: list[str] = []
+    if cover_letter:
+        sections.append(_section("letter", "Lettre de motivation", cover_letter))
+    if outreach is None:
+        return sections
+    if outreach.accroche_linkedin:
+        sections.append(_section("linkedin", "Accroche LinkedIn", outreach.accroche_linkedin))
+    email = outreach.email_introduction
+    if email.objet or email.corps:
+        text = (f"Objet : {email.objet}\n\n" if email.objet else "") + email.corps
+        sections.append(_section("email", "Email d'introduction", text))
+    cv = _render_cv_suggestions(outreach.suggestions_cv)
+    if cv:
+        sections.append(_section("cv", "Suggestions CV", cv))
+    return sections
+
+
+def _insert_before_journal(body: str, block: str) -> str:
+    """Insère `block` avant la section Journal, ou à la fin du corps sans Journal."""
+    match = _JOURNAL_RE.search(body)
+    if match is None:
+        return body.rstrip("\n") + "\n\n" + block + "\n"
+    return body[: match.start()] + block + "\n\n" + body[match.start() :]
+
+
+def _append_journal_line(body: str, line: str) -> str:
+    """Ajoute une ligne en fin de corps (crée la section Journal si elle manque).
+
+    Le reste du corps est conservé octet pour octet.
+    """
+    if _JOURNAL_RE.search(body) is None:
+        return body.rstrip("\n") + f"\n\n## Journal\n\n{line}\n"
+    if not body.endswith("\n"):
+        body += "\n"
+    return f"{body}{line}\n"
+
+
 def _canonical_company_size(value: object) -> object:
     """Ramène une taille à sa forme canonique (espaces de bord, casse).
 
@@ -505,36 +832,41 @@ def _render_outreach(outreach: OutreachResult) -> str:
         if email.corps:
             parts.append(f"{email.corps}\n")
 
-    cv = outreach.suggestions_cv
-    has_cv = (
-        cv.mots_cles
-        or cv.experiences_a_valoriser
-        or cv.competences_a_mettre_en_avant
-        or cv.ajustements_recommandes
-    )
-    if has_cv:
+    cv = _render_cv_suggestions(outreach.suggestions_cv)
+    if cv:
         parts.append("## Suggestions CV\n")
-        if cv.mots_cles:
-            parts.append("### Mots-clés à intégrer\n")
-            parts.append(", ".join(f"`{k}`" for k in cv.mots_cles) + "\n")
-        if cv.competences_a_mettre_en_avant:
-            parts.append("### Compétences à mettre en avant\n")
-            parts.extend(f"- {c}" for c in cv.competences_a_mettre_en_avant)
-            parts.append("")
-        if cv.experiences_a_valoriser:
-            parts.append("### Expériences à valoriser\n")
-            parts.extend(f"- {e}" for e in cv.experiences_a_valoriser)
-            parts.append("")
-        if cv.ajustements_recommandes:
-            parts.append("### Ajustements recommandés\n")
-            parts.extend(f"- {a}" for a in cv.ajustements_recommandes)
-            parts.append("")
+        parts.append(cv)
 
     return "\n".join(parts)
 
 
-def _render_analyse_body(result: AnalysisResult) -> str:
-    """Génère le corps Markdown de l'analyse (lecture humaine)."""
+def _render_cv_suggestions(cv: CvSuggestions) -> str:
+    """Sous-sections des suggestions CV (sans titre) ; chaîne vide s'il n'y en a aucune."""
+    parts: list[str] = []
+    if cv.mots_cles:
+        parts.append("### Mots-clés à intégrer\n")
+        parts.append(", ".join(f"`{k}`" for k in cv.mots_cles) + "\n")
+    if cv.competences_a_mettre_en_avant:
+        parts.append("### Compétences à mettre en avant\n")
+        parts.extend(f"- {c}" for c in cv.competences_a_mettre_en_avant)
+        parts.append("")
+    if cv.experiences_a_valoriser:
+        parts.append("### Expériences à valoriser\n")
+        parts.extend(f"- {e}" for e in cv.experiences_a_valoriser)
+        parts.append("")
+    if cv.ajustements_recommandes:
+        parts.append("### Ajustements recommandés\n")
+        parts.extend(f"- {a}" for a in cv.ajustements_recommandes)
+        parts.append("")
+    return "\n".join(parts)
+
+
+def _render_analyse_body(result: AnalysisResult, offer_note: str | None = None) -> str:
+    """Génère le corps Markdown de l'analyse (lecture humaine).
+
+    `offer_note` : nom de la note d'offre à lier dans « Sources » (dossier) ; par
+    défaut, le lien de l'ancien format à plat.
+    """
     js = result.jobSummary
     sr = result.strategicRecommendations
     parts: list[str] = []
@@ -601,9 +933,10 @@ def _render_analyse_body(result: AnalysisResult) -> str:
         parts.append(f"{sr.interviewFocusAreas}\n")
 
     parts.append("## Sources\n")
-    parts.append(
-        f"- [[{result.jobSummary.jobCompany} - {result.jobSummary.jobTitle}.offre]]\n"
+    source = offer_note or (
+        f"{result.jobSummary.jobCompany} - {result.jobSummary.jobTitle}.offre"
     )
+    parts.append(f"- [[{source}]]\n")
 
     parts.append(
         "<!-- ZONE LIBRE — annotations manuelles ci-dessous, jamais touchée par l'app -->\n"

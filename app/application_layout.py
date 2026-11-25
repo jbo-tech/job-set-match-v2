@@ -3,22 +3,28 @@
 Structure : voir docs/proposition-structure.md §5.1.
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
 from app.models import ApplicationNote
-from app.services.obsidian_writer import _FRONTMATTER_RE
 from app.utils.paths import ensure_within
+
+_FRONTMATTER_RE = re.compile(r"\A\s*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
 
 # Propriétés natives d'Obsidian : omises du frontmatter écrit quand elles sont absentes.
 _OBSIDIAN_BUILTINS = ("tags", "aliases", "cssclasses")
 
 
 def _check_component(value: str, label: str) -> str:
-    """Refuse un slug ou un identifiant contenant un séparateur ou `..`."""
-    if not value or "/" in value or "\\" in value or ".." in value:
+    """Refuse un composant vide, `.`, `..` ou contenant un séparateur.
+
+    Un `..` inclus dans un nom (« Head of Data... ») est légitime : la
+    traversée est bloquée par `ensure_within`, appliqué à chaque chemin.
+    """
+    if not value or value in (".", "..") or "/" in value or "\\" in value:
         raise ValueError(f"{label} invalide : {value!r}")
     return value
 
