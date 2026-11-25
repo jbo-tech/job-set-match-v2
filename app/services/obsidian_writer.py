@@ -55,6 +55,20 @@ SECTION_MARKER = "<!-- jsm:section "
 _JOURNAL_RE = re.compile(r"^## Journal[ \t]*$", re.MULTILINE)
 
 
+# Sections de documents, par document demandé (`letter`, `outreach`).
+DOCUMENT_SECTIONS = {
+    "letter": ("letter",),
+    "outreach": ("linkedin", "email", "cv"),
+}
+_SECTION_MARKER_RE = re.compile(r"<!-- jsm:(section|end) (\w+) -->")
+# Statuts de suivi à partir desquels un document est réputé envoyé.
+_SENT_STATUSES = ("sent", "interview", "closed")
+
+
+class MalformedSectionsError(ValueError):
+    """Marqueurs de section incohérents dans `Candidature.md` : rien n'est écrit."""
+
+
 class MissingAnalysisError(Exception):
     """Aucun JSON d'analyse persisté pour ce slug."""
 
@@ -66,6 +80,16 @@ class _IndexedOffer:
     slug: str
     path: Path
     application_id: str | None = None
+
+
+@dataclass(frozen=True)
+class GeneratedDocumentsWrite:
+    """Résultat de `write_generated_documents`."""
+
+    candidature_path: Path
+    generation_id: str
+    regenerated: tuple[str, ...]
+    archive_path: Path | None
 
 
 @dataclass(frozen=True)
@@ -168,6 +192,157 @@ class ObsidianWriter:
                 "à la persistance JSON, relancer une analyse avec --refresh."
             )
         return PersistedAnalysis.model_validate_json(latest.read_text(encoding="utf-8"))
+
+    def application_paths(self, slug: str) -> ApplicationPaths | None:
+        """Chemins du dossier `{apps}/{slug}/` s'il existe, None sinon (slug à plat).
+
+        Lève `ValueError` si le slug sort du dossier des candidatures.
+        """
+        paths = ApplicationPaths(self.apps_dir, slug)
+        return paths if paths.candidature_md.is_file() else None
+
+    def read_application_for_generation(
+        self, slug: str
+    ) -> tuple[ApplicationNote, PersistedAnalysisV2, set[str]]:
+        """Note, analyse courante et sections présentes d'un dossier, avant tout appel LLM.
+
+        Lève `MalformedSectionsError` si les marqueurs sont incohérents et
+        `MissingAnalysisError` si le JSON de l'analyse courante est absent.
+        """
+        paths = ApplicationPaths(self.apps_dir, slug)
+        note, body = read_application_note(paths.candidature_md)
+        present = set(_find_sections(body))
+        json_path = paths.analysis_json(note.current_analysis_id)
+        if not json_path.is_file():
+            raise MissingAnalysisError(
+                f"JSON d'analyse introuvable : {json_path.name} "
+                "(relancer une analyse avec --refresh)."
+            )
+        persisted = PersistedAnalysisV2.model_validate_json(
+            json_path.read_text(encoding="utf-8")
+        )
+        return note, persisted, present
+
+    def write_generated_documents(
+        self,
+        slug: str,
+        cover_letter: str | None,
+        outreach: OutreachResult | None,
+        *,
+        company_revision: str | None,
+        context_outdated: bool,
+        prompt_versions: dict[str, str],
+        docs_version: str | None,
+        today: date | None = None,
+    ) -> GeneratedDocumentsWrite | None:
+        """Remplace, section par section, les documents générés de `Candidature.md`.
+
+        Un document sans contenu n'est pas remplacé. Le texte hors des sections
+        remplacées est conservé octet pour octet. Une section modifiée à la
+        main (`edited`) ou un dossier envoyé (`sent`) est archivé avant
+        remplacement dans `annexes/documents/{current_generation_id}.md`.
+        Retourne None si aucun document n'avait de contenu.
+        """
+        paths = ApplicationPaths(self.apps_dir, slug)
+        note, body = read_application_note(paths.candidature_md)
+        new_blocks = {
+            _block_name(block): block
+            for block in _render_document_sections(cover_letter, outreach)
+        }
+        groups = [
+            doc
+            for doc, names in DOCUMENT_SECTIONS.items()
+            if any(name in new_blocks for name in names)
+        ]
+        if not groups:
+            return None
+
+        spans = _find_sections(body)
+        previous = self._read_generation(paths, note.current_generation_id)
+        previous_blocks: dict[str, str] = {}
+        if previous is not None:
+            previous_blocks = {
+                _block_name(block): block
+                for block in _render_document_sections(previous.letter, previous.outreach)
+            }
+        sent = note.sent_at is not None or note.status in _SENT_STATUSES
+        replaced = [
+            name for doc in groups for name in DOCUMENT_SECTIONS[doc] if name in spans
+        ]
+        edited = any(
+            previous_blocks.get(name) != body[spans[name][0] : spans[name][1]]
+            for name in replaced
+        )
+
+        archive_path = None
+        archive_text = ""
+        if replaced and (edited or sent):
+            archive_text = "\n\n".join(
+                body[spans[name][0] : spans[name][1]] for name in replaced
+            )
+            archive_path = self._free_archive_path(paths, note.current_generation_id)
+        new_body = _replace_sections(body, spans, new_blocks, groups)
+
+        generation_id = new_revision_id()
+        # Un document non régénéré garde le contenu de la génération précédente.
+        generation = PersistedGeneration(
+            generation_id=generation_id,
+            application_id=note.application_id,
+            analysis_id=note.current_analysis_id,
+            company_revision_id=company_revision,
+            letter=cover_letter if "letter" in groups else (previous.letter if previous else None),
+            outreach=outreach if "outreach" in groups else (previous.outreach if previous else None),
+            prompt_versions=prompt_versions,
+            docs_version=docs_version,
+            generated_at=datetime.now(),
+        )
+        paths.documents_dir.mkdir(parents=True, exist_ok=True)
+        if archive_path is not None:
+            archive_path.write_text(archive_text + "\n", encoding="utf-8")
+        paths.generation_json(generation_id).write_text(
+            generation.model_dump_json(indent=2), encoding="utf-8"
+        )
+
+        updates: dict = {"current_generation_id": generation_id}
+        if context_outdated:
+            updates["context_outdated"] = True
+        day = today or date.today()
+        new_body = _append_journal_line(
+            new_body, f"- {day:%Y-%m-%d} : documents générés ({', '.join(groups)})."
+        )
+        paths.candidature_md.write_text(
+            render_application_note(note.model_copy(update=updates), new_body),
+            encoding="utf-8",
+        )
+        return GeneratedDocumentsWrite(
+            candidature_path=paths.candidature_md,
+            generation_id=generation_id,
+            regenerated=tuple(groups),
+            archive_path=archive_path,
+        )
+
+    @staticmethod
+    def _read_generation(
+        paths: ApplicationPaths, generation_id: str | None
+    ) -> PersistedGeneration | None:
+        """JSON de la génération courante, None s'il n'existe pas."""
+        if generation_id is None:
+            return None
+        path = paths.generation_json(generation_id)
+        if not path.is_file():
+            return None
+        return PersistedGeneration.model_validate_json(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _free_archive_path(paths: ApplicationPaths, generation_id: str | None) -> Path:
+        """`{generation_id}.md`, ou `-2`, `-3`… si l'archive existe déjà (jamais écrasée)."""
+        base = generation_id or "sans-generation"
+        candidate = paths.generation_md(base)
+        number = 2
+        while candidate.exists():
+            candidate = paths.generation_md(f"{base}-{number}")
+            number += 1
+        return candidate
 
     def read_company_report(self, company_name: str) -> str | None:
         """Corps (sans frontmatter) de la dernière fiche entité, None si absente."""
@@ -755,6 +930,75 @@ def _render_document_sections(
     if cv:
         sections.append(_section("cv", "Suggestions CV", cv))
     return sections
+
+
+def _block_name(block: str) -> str:
+    """Nom de la section d'un bloc produit par `_section`."""
+    match = _SECTION_MARKER_RE.match(block)
+    assert match is not None
+    return match.group(2)
+
+
+def _find_sections(body: str) -> dict[str, tuple[int, int]]:
+    """Position (début, fin) de chaque section de document du corps, marqueurs inclus.
+
+    Lève `MalformedSectionsError` sur un marqueur de fin manquant ou sans début,
+    une section dupliquée ou un nom inconnu.
+    """
+    known = {name for names in DOCUMENT_SECTIONS.values() for name in names}
+    spans: dict[str, tuple[int, int]] = {}
+    open_name: str | None = None
+    open_start = 0
+    for match in _SECTION_MARKER_RE.finditer(body):
+        kind, name = match.groups()
+        if kind == "section":
+            if open_name is not None:
+                raise MalformedSectionsError(
+                    f"Section « {open_name} » sans marqueur de fin avant « {name} »."
+                )
+            if name not in known:
+                raise MalformedSectionsError(f"Section inconnue : « {name} ».")
+            if name in spans:
+                raise MalformedSectionsError(f"Section « {name} » en double.")
+            open_name, open_start = name, match.start()
+        else:
+            if open_name != name:
+                raise MalformedSectionsError(
+                    f"Marqueur de fin « {name} » sans début correspondant."
+                )
+            spans[name] = (open_start, match.end())
+            open_name = None
+    if open_name is not None:
+        raise MalformedSectionsError(f"Section « {open_name} » sans marqueur de fin.")
+    return spans
+
+
+def _replace_sections(
+    body: str,
+    spans: dict[str, tuple[int, int]],
+    new_blocks: dict[str, str],
+    groups: list[str],
+) -> str:
+    """Remplace les sections des documents `groups`, le reste du corps est inchangé.
+
+    Une section existante est remplacée sur place, ou supprimée si la nouvelle
+    version n'en a plus ; une section nouvelle est insérée avant le Journal.
+    """
+    names = [name for doc in groups for name in DOCUMENT_SECTIONS[doc]]
+    edits = []
+    for name in names:
+        if name not in spans:
+            continue
+        start, end = spans[name]
+        if name in new_blocks:
+            edits.append((start, end, new_blocks[name]))
+        else:
+            # Supprime aussi la ligne vide qui suit, pour ne pas laisser de trou.
+            edits.append((start, end + 2 if body[end : end + 2] == "\n\n" else end, ""))
+    for start, end, text in sorted(edits, reverse=True):
+        body = body[:start] + text + body[end:]
+    added = [new_blocks[name] for name in names if name in new_blocks and name not in spans]
+    return _insert_before_journal(body, "\n\n".join(added)) if added else body
 
 
 def _insert_before_journal(body: str, block: str) -> str:

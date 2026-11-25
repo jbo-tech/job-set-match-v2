@@ -249,14 +249,20 @@ def test_invalid_cli_arguments_exit_with_usage(monkeypatch, capsys, args, expect
 def test_generate_dispatches_to_cli_generate(monkeypatch):
     received = []
 
-    async def fake_cli_generate(slug):
-        received.append(slug)
+    async def fake_cli_generate(slug, documents, regenerate):
+        received.append((slug, documents, regenerate))
 
     monkeypatch.setattr(app_main, "_cli_generate", fake_cli_generate)
 
     app_main._parse_and_dispatch(["generate", "Acme - Data - 2026-01-01"])
+    app_main._parse_and_dispatch(
+        ["generate", "Acme", "--regenerate", "--only", "letter"]
+    )
 
-    assert received == ["Acme - Data - 2026-01-01"]
+    assert received == [
+        ("Acme - Data - 2026-01-01", None, False),
+        ("Acme", ["letter"], True),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -266,6 +272,8 @@ def test_generate_dispatches_to_cli_generate(monkeypatch):
         ["generate", "a", "b"],
         ["generate", "slug", "--refresh"],
         ["generate", "--refresh"],
+        ["generate", "slug", "--only"],
+        ["generate", "slug", "--only", "cv"],
     ],
 )
 def test_generate_with_missing_slug_or_extra_args_is_usage_error(args, capsys):
@@ -294,7 +302,9 @@ def test_cli_generate_exit_code_follows_status(
             asyncio.run(app_main._cli_generate("slug"))
         assert exc_info.value.code == code
 
-    fake_pipeline.generate.assert_awaited_once_with("slug")
+    fake_pipeline.generate.assert_awaited_once_with(
+        "slug", documents=["letter", "outreach"], regenerate=False
+    )
     assert f'"status": "{status}"' in capsys.readouterr().out
 
 
@@ -345,7 +355,35 @@ def test_generate_endpoint_success(api_client):
 
     assert response.status_code == 200
     assert response.json()["letter_generated"] is True
-    pipeline.generate.assert_awaited_once_with("Acme - Data - 2026-01-01")
+    pipeline.generate.assert_awaited_once_with(
+        "Acme - Data - 2026-01-01", documents=["letter", "outreach"], regenerate=False
+    )
+
+
+def test_generate_endpoint_passes_documents_and_regenerate(api_client):
+    client, pipeline = api_client
+
+    response = client.post(
+        "/generate",
+        json={"slug": "s", "documents": ["letter"], "regenerate": True},
+        headers={"X-Auth-Token": "secret"},
+    )
+
+    assert response.status_code == 200
+    pipeline.generate.assert_awaited_once_with("s", documents=["letter"], regenerate=True)
+    assert response.json()["kept"] == [] and response.json()["warnings"] == []
+
+
+def test_generate_endpoint_rejects_unknown_document(api_client):
+    client, _ = api_client
+
+    response = client.post(
+        "/generate",
+        json={"slug": "s", "documents": ["cv"]},
+        headers={"X-Auth-Token": "secret"},
+    )
+
+    assert response.status_code == 422
 
 
 def test_generate_endpoint_returns_200_on_error_status(api_client):

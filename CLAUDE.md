@@ -14,9 +14,9 @@ cp config.example.yaml ~/.config/jobset-match/config.yaml   # config métier (ou
 uv run python -m app.main --serve [--reload] # dev server (host/port depuis config.yaml)
 uv run uvicorn app.main:app --reload --port 8010  # echappatoire : port force, config ignoree
 ./install.sh                                 # setup complet (idempotent)
-uv run pytest                                # tests (448 tests)
+uv run pytest                                # tests (466 tests)
 uv run python -m app.main <URL> [fichier] [--refresh] [--generate] [--temperature 0.5]  # mode CLI
-uv run python -m app.main generate "<slug>"  # lettre + outreach depuis l'analyse persistée (sans réanalyse)
+uv run python -m app.main generate "<slug>" [--regenerate] [--only letter|outreach]  # lettre + outreach depuis l'analyse persistée (sans réanalyse), section par section
 uv run python scripts/runs_report.py         # agrège runs.jsonl (latence, coût, verbatim)
 uv run python scripts/measure_company_context.py --out <dir> [--letters slug1,slug2]  # lot 2 : analyse sans/avec fiche entreprise (appels LLM payants)
 uv run playwright install chromium           # setup Playwright (si bundle dispo ; sinon fallback chromium système)
@@ -27,7 +27,7 @@ uv run playwright install chromium           # setup Playwright (si bundle dispo
 - `GET /health` — sante (sans auth)
 - `GET /stats` — statistiques tokens/couts session (avec auth)
 - `POST /analyze` — analyse d'offre (avec auth)
-- `POST /generate` — lettre + outreach d'une offre déjà analysée, body `{"slug": ...}` (avec auth)
+- `POST /generate` — lettre + outreach d'une offre déjà analysée, body `{"slug": ..., "documents": ["letter","outreach"], "regenerate": false}` (avec auth)
 
 ## Securite
 - Auth : header `X-Auth-Token` verifie via `hmac.compare_digest`

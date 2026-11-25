@@ -112,7 +112,11 @@ def _print_quality(ok: list[dict]) -> None:
 
 
 def _read_status(vault_path: str | None) -> str:
-    """Lit `status` dans le frontmatter de l'analyse pointée par un run.
+    """Lit l'issue humaine dans le frontmatter du fichier pointé par un run.
+
+    Dossier de candidature (`type: candidature`) : `status` y est le statut de
+    suivi (to_review…), l'issue humaine est `decision_humaine`. Fichier à plat :
+    `status` de l'analyse.
 
     Retourne `"introuvable"` quand le fichier n'existe pas : les runs antérieurs
     au 2026-10-06 enregistraient un dossier et non un fichier, et un vault peut
@@ -134,6 +138,8 @@ def _read_status(vault_path: str | None) -> str:
         front = yaml.safe_load(raw) or {}
     except yaml.YAMLError:
         return "frontmatter illisible"
+    if front.get("type") == "candidature":
+        return str(front.get("decision_humaine") or "sans decision_humaine")
     return str(front.get("status") or "sans status")
 
 

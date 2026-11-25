@@ -121,13 +121,16 @@ async def generate(request: GenerateRequest) -> GenerateResponse:
     if _semaphore is None or _pipeline is None:
         raise RuntimeError("App non initialisée")
     async with _semaphore:
-        return await _pipeline.generate(request.slug)
+        return await _pipeline.generate(
+            request.slug, documents=request.documents, regenerate=request.regenerate
+        )
 
 
 # --- Mode CLI ---------------------------------------------------------------
 
 
 MAX_CLI_CONTENT = 50_000
+ALL_DOCUMENTS = ["letter", "outreach"]
 
 
 async def _cli_main(
@@ -209,17 +212,21 @@ async def _cli_main(
         await pipeline.content_fetcher.close()
 
 
-async def _cli_generate(slug: str) -> None:
+async def _cli_generate(
+    slug: str, documents: list[str] | None = None, regenerate: bool = False
+) -> None:
     """Mode CLI `generate` : lettre et outreach depuis l'analyse persistée.
 
     Usage :
-        uv run python -m app.main generate "<slug>"
+        uv run python -m app.main generate "<slug>" [--regenerate] [--only letter|outreach]
 
     Code de sortie 0 si les documents sont écrits, 1 sinon.
     """
     pipeline = Pipeline(get_settings(), get_app_config())
     try:
-        response = await pipeline.generate(slug)
+        response = await pipeline.generate(
+            slug, documents=documents or ALL_DOCUMENTS, regenerate=regenerate
+        )
         print(response.model_dump_json(indent=2))
     finally:
         await pipeline.content_fetcher.close()
@@ -229,7 +236,7 @@ async def _cli_generate(slug: str) -> None:
 
 _USAGE = (
     "Usage : python -m app.main --serve [--reload]\n"
-    '        python -m app.main generate "<slug>"\n'
+    '        python -m app.main generate "<slug>" [--regenerate] [--only letter|outreach]\n'
     "        python -m app.main <URL> [chemin/offre.txt] [--refresh] [--generate] [--temperature 0.5]"
 )
 
@@ -240,19 +247,42 @@ def _usage_error(message: str) -> NoReturn:
     sys.exit(1)
 
 
+def _parse_generate_args(args: list[str]) -> tuple[str, list[str] | None, bool]:
+    """Parse `generate` : un slug, `--regenerate` et `--only letter|outreach` (options inconnues refusées)."""
+    slug: str | None = None
+    documents: list[str] | None = None
+    regenerate = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--regenerate":
+            regenerate = True
+        elif arg == "--only":
+            if i + 1 >= len(args) or args[i + 1] not in ALL_DOCUMENTS:
+                _usage_error("--only attend letter ou outreach")
+            documents = [args[i + 1]]
+            i += 1
+        elif arg.startswith("-") or slug is not None:
+            _usage_error(f"generate : argument inattendu « {arg} »")
+        else:
+            slug = arg
+        i += 1
+    if slug is None:
+        _usage_error("generate attend un slug")
+    return slug, documents, regenerate
+
+
 def _parse_and_dispatch(raw_args: list[str]) -> None:
     """Parse les arguments CLI (boucle manuelle) et bascule mode serveur / mode analyse.
 
     Usage :
         python -m app.main --serve [--reload]
-        python -m app.main generate "<slug>"
+        python -m app.main generate "<slug>" [--regenerate] [--only letter|outreach]
         python -m app.main <URL> [chemin/offre.txt] [--refresh] [--generate] [--temperature 0.5]
     """
     if raw_args and raw_args[0] == "generate":
-        # Sous-commande : un seul argument, le slug, et aucune option.
-        if len(raw_args) != 2 or raw_args[1].startswith("-"):
-            _usage_error('generate attend exactement un slug, sans option')
-        asyncio.run(_cli_generate(raw_args[1]))
+        slug, documents, regenerate = _parse_generate_args(raw_args[1:])
+        asyncio.run(_cli_generate(slug, documents, regenerate))
         return
 
     serve_flag = False
