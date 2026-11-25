@@ -725,3 +725,24 @@ async def test_extraction_json_invalide_donne_une_erreur_explicite(pipeline, tmp
     assert "Garde" in response.error
     pipeline.offer_analyzer.analyze.assert_not_called()
     assert _run_records(tmp_path)[0]["status"] == "error"
+async def test_run_journalise_pdf_source_tab_quand_html_fourni(pipeline, tmp_path):
+    request = _make_request()
+    request.page_html = "<html><body>offre</body></html>"
+
+    await pipeline.run(request)
+
+    pipeline.content_fetcher.capture_pdf.assert_called_once_with(
+        "https://example.com/job/1", request.page_html
+    )
+    (record,) = _run_records(tmp_path)
+    assert record["pdf_source"] == "tab"
+
+
+async def test_run_journalise_pdf_source_url_sans_html(pipeline, tmp_path):
+    await pipeline.run(_make_request())
+
+    pipeline.content_fetcher.capture_pdf.assert_called_once_with(
+        "https://example.com/job/1", None
+    )
+    (record,) = _run_records(tmp_path)
+    assert record["pdf_source"] == "url"

@@ -190,13 +190,16 @@ class Pipeline:
                 )
                 return AnalyzeResponse(status="not_an_offer", error=metadata.raison)
 
-            analysis, pdf_bytes = await self._analyze_and_capture(content, url_str, recorder)
+            analysis, pdf_bytes = await self._analyze_and_capture(
+                content, url_str, recorder, request.page_html
+            )
             # À ce stade, seule l'analyse d'offre a coûté (capture PDF gratuite,
             # entreprise/lettre/outreach pas encore lancées) → coût analyse isolé.
             analysis_cost = round(get_stats().cost_usd - cost_before, 6)
             recorder.set(
                 analysis_cost_usd=analysis_cost,
                 pdf_captured=pdf_bytes is not None,
+                pdf_source="tab" if request.page_html is not None else "url",
                 scores=_score_fields(analysis),
             )
 
@@ -407,7 +410,11 @@ class Pipeline:
         return content
 
     async def _analyze_and_capture(
-        self, content: str, url: str, recorder: RunRecorder
+        self,
+        content: str,
+        url: str,
+        recorder: RunRecorder,
+        page_html: str | None = None,
     ) -> tuple[AnalysisResult, bytes | None]:
         """Lance analyse offre et capture PDF en parallèle.
 
@@ -416,7 +423,7 @@ class Pipeline:
         """
         results = await asyncio.gather(
             recorder.timed("analysis", self.offer_analyzer.analyze(content, url)),
-            recorder.timed("pdf_capture", self.content_fetcher.capture_pdf(url)),
+            recorder.timed("pdf_capture", self.content_fetcher.capture_pdf(url, page_html)),
             return_exceptions=True,
         )
         analysis_result, pdf_result = results

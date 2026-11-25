@@ -30,6 +30,11 @@ class AnalyzeRequest(BaseModel):
         max_length=50_000,
         description="Texte extrait de la page (body.innerText)",
     )
+    page_html: str | None = Field(
+        default=None,
+        max_length=3_000_000,
+        description="HTML de l'onglet (sans script/iframe) pour rendre le PDF depuis la page de l'utilisateur",
+    )
     needs_fetch: bool = Field(
         default=False,
         description="True si l'extension a flag le contenu comme trop court (< 200 chars)",
