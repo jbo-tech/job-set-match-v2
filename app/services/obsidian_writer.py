@@ -481,7 +481,15 @@ class ObsidianWriter:
             previous = read_application_note(paths.candidature_md)
         application_id = previous[0].application_id if previous else new_application_id()
         analysis_id = new_revision_id()
-        company_revision = company_revision_id(company_context) if company_context else None
+        # Une seule définition de « la fiche utilisée » : le corps stocké dans le vault
+        # (celui que relira `generate`), pas le rapport brut du LLM (frontmatter YAML éventuel).
+        if company_report:
+            self._write_company_md(
+                result.jobSummary.jobCompany, company_report, today, refresh=refresh
+            )
+        stored_company = self.read_company_report(result.jobSummary.jobCompany)
+        company_used = stored_company or company_context
+        company_revision = company_revision_id(company_used) if company_used else None
 
         paths.analyses_dir.mkdir(parents=True, exist_ok=True)
         if previous is not None and paths.analyse_md.exists():
@@ -581,9 +589,6 @@ class ObsidianWriter:
         paths.candidature_md.write_text(
             render_application_note(note, body), encoding="utf-8"
         )
-
-        if company_report:
-            self._write_company_md(js.jobCompany, company_report, today, refresh=refresh)
 
         # Offre.md en dernier : c'est lui qui alimente l'index d'URL.
         if not paths.offre_md.exists():

@@ -18,6 +18,7 @@ from app.models import (
     PersistedGeneration,
 )
 from app.services.obsidian_writer import ObsidianWriter
+from app.utils.ids import company_revision_id
 from tests.test_pipeline import _make_analysis, _run_records
 from tests.test_pipeline import pipeline  # noqa: F401  (fixture réutilisée)
 
@@ -313,3 +314,35 @@ async def test_dossier_sans_json_d_analyse_est_une_erreur(pipeline):  # noqa: F8
 
     assert response.status == "error"
     pipeline.cover_letter_generator.generate.assert_not_called()
+
+
+async def test_fiche_fraiche_a_bloc_yaml_ne_marque_pas_le_contexte_perime(pipeline):  # noqa: F811
+    """L'empreinte porte sur le corps stocké, pas sur le rapport brut du LLM."""
+    report = "---\nsecteur: Data\ntaille: PME\n---\n# Fiche fraîche\n\nCorps."
+    written = pipeline.obsidian_writer.write_application(
+        _make_analysis(),
+        "https://example.com/job/1",
+        offer_content="Texte de l'offre",
+        company_report=report,
+        company_context=report,
+        offer_date=date(2026, 11, 25),
+    )
+    slug = ObsidianWriter.slug_from_path(written.candidature_path)
+    stored = pipeline.obsidian_writer.read_company_report("Acme Corp")
+    expected = company_revision_id(stored)
+    assert stored != report
+    assert written.company_revision_id == expected
+    paths = _paths(pipeline, slug)
+    analyse_fm, _ = read_application_note(written.candidature_path)
+    assert analyse_fm.company_revision_id == expected
+    assert f"company_revision_id: {expected}" in paths.analyse_md.read_text(encoding="utf-8")
+    assert (
+        paths.analysis_json(written.analysis_id).read_text(encoding="utf-8").count(expected) == 1
+    )
+    _arm(pipeline)
+
+    response = await pipeline.generate(slug)
+
+    assert response.warnings == []
+    note, _ = read_application_note(written.candidature_path)
+    assert note.context_outdated is False
