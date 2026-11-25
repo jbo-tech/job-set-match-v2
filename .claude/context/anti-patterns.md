@@ -161,3 +161,9 @@ Erreurs rencontrées et comment les éviter. Ajoutés via `/retro`.
 **Cause** : un ajout global (`git add -A` ou équivalent) sans relecture de `git status`.
 **Solution** : relire `git diff master...branche --stat` avant toute fusion ; dans les briefs, exiger un staging par chemin.
 **Date** : 2026-11-24
+
+### Un brief décrit les données réelles de mémoire
+**Problème** : le script de mesure filtrait sur une étiquette de lot portée par une ligne sur 36 et lisait des `.analyse.json` absents. Les tests étaient verts sur une fixture construite d'après le brief.
+**Cause** : le brief reprenait des faits sur `runs.jsonl` et le vault sans les revérifier, et la fixture reproduisait cette hypothèse au lieu de la tester.
+**Solution** : pour un script qui lit des données réelles, le critère d'acceptation inclut un contrôle à sec sur ces données (nombre de lignes sélectionnées, contenu lisible), sans appel LLM. L'orchestrateur vérifie lui-même les données avant de lancer.
+**Date** : 2026-11-25

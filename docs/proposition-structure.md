@@ -154,6 +154,21 @@ section 4. Sinon, la fiche reste un contexte de génération et de préparation
 d'entretien, et l'extraction légère ne garde que son rôle de garde (voir le
 chantier « Garde hors-offre » de la section 12).
 
+**Résultat (2026-11-25).** 23 offres, 1,42 $ (tarif de repli prudent pour le
+modèle léger). La fiche fait basculer 7 décisions sur 23, dont 6 de NO-GO vers
+GO, et deux qui contredisent le verdict humain du carnet. Les GO
+obtenus avec fiche se justifient par « candidater pour tester » alors que le
+modèle annonce une chance sous le seuil. La note moyenne gagne 2,0 points.
+Keyrus : le contexte (modèle de staffing, turnover, marge, pas de périmètre
+propre) est mieux expliqué avec la fiche, mais les deux bras disent NO-GO.
+CarbonFarm passe GO avec la fiche, à 5,5/10. Les lettres avec et sans fiche
+diffèrent peu. Chaque bras n'a eu qu'une passe : la passe sans fiche contredit
+déjà octobre sur Keyrus et EFFIA, et le changement des documents du vault (passage archivé retiré) a aussi joué entre octobre et
+aujourd'hui.
+
+Le critère 1 n'est pas tenu. La fiche reste un contexte de génération et de
+préparation d'entretien, et l'extraction légère garde son seul rôle de garde.
+
 ### 3.4 La fiche entreprise reste réutilisable
 
 On distingue :
@@ -736,9 +751,11 @@ exige une réanalyse explicite.
 ### Lot 2 — Mesurer l'injection entreprise dans l'analyse
 
 Question, critère et méthode de la section 3.3 : deux bras relancés dans les mêmes
-conditions (sans fiche, avec fiche) avec `scripts/measure_company_context.py`, pour
-environ 0,75 $. Décide si l'injection dans l'analyse, l'extraction enrichie et le
-parcours de la section 4 entrent dans le lot 4.
+conditions (sans fiche, avec fiche) avec `scripts/measure_company_context.py`.
+**Fait (2026-11-25), résultat négatif** : le critère 1 n'est pas tenu (voir le
+résultat en section 3.3). La fiche reste un contexte de génération et de
+préparation d'entretien ; l'injection dans l'analyse, l'extraction enrichie et le
+parcours de la section 4 n'entrent pas dans le lot 4.
 
 ### Lot 3 — Schémas, identifiants et structure
 
@@ -754,7 +771,7 @@ parcours de la section 4 entrent dans le lot 4.
   alimente la recherche entreprise ;
 - rendre la fiche entreprise factuelle et réutilisable : aujourd'hui son titre
   porte le poste de la première offre qui l'a produite ;
-- si le lot 2 est positif : injecter sa version dans l'analyse contextuelle,
+- caduc (lot 2 négatif) : injecter sa version dans l'analyse contextuelle,
   ajouter `analysis_completeness` et `context_outdated` ;
 - mesurer séparément extraction, entreprise et analyse.
 
@@ -832,8 +849,8 @@ HTML de la page affichée et que le backend le rende en PDF. Aucune décision pr
 
 ## 15. Arbitrages restant ouverts
 
-1. Injection de la fiche entreprise dans l'analyse : décidée par la mesure du
-	lot 2 (critère de la section 3.3). La référence du lot 2 est le lot d'octobre.
+1. Injection de la fiche entreprise dans l'analyse : résolu le 2026-11-25. La
+	mesure du lot 2 est négative, la fiche n'entre pas dans l'analyse (section 3.3).
 2. Modèle utilisé pour l'extraction légère de l'identité de l'offre : clé
 	`llm.models.extraction`, avec repli sur `default`.
 3. Conditions exactes de fraîcheur d'une fiche entreprise.
@@ -866,6 +883,13 @@ HTML de la page affichée et que le backend le rende en PDF. Aucune décision pr
 | Lot 2, redéfinition | Question : la fiche améliore-t-elle l'analyse ? Les six divergences sont retirées (elles venaient de l'avis de l'assistant). Critère : aucune décision à contre-courant du verdict humain du carnet, lecture ciblée de deux offres, lecture des lettres avec et sans fiche. Deux bras relancés maintenant, environ 0,75 $ |
 | Garde hors-offre | Sortie du lot 4, faite maintenant : statut `not_an_offer`, clé de modèle `llm.models.extraction`, clé de prompt `extraction` |
 | Capture PDF | Point ouvert, à arbitrer (capture depuis l'onglet via le plugin) |
+
+## Arbitrages du 2026-11-25
+
+| Point | Décision |
+|---|---|
+| Lot 2 | Conclu : critère 1 non tenu, la fiche n'entre pas dans l'analyse ; elle reste un contexte de génération et de préparation d'entretien |
+| Capture PDF | Capture depuis l'onglet acceptée sur le principe ; reste à vérifier si des sites peuvent la bloquer |
 
 ## Références techniques
 
