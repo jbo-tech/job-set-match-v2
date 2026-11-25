@@ -194,6 +194,7 @@ If you already have this file from another project (llm-sparring, claude-code-x)
 | `llm.models` | `company` | Override modele analyse entreprise | `""` (fallback) |
 | `llm.models` | `generation` | Override modele generation lettre | `""` (fallback) |
 | `llm.models` | `outreach` | Override modele outreach | `""` (fallback) |
+| `llm.models` | `extraction` | Override modele de la garde hors-offre | `""` (fallback) |
 | `llm` | `temperatures` | Temperature par tache : `analysis` (scoring, ~0.2), `generation` (lettre, ~0.7), `outreach` (~0.5) | `0.2 / 0.7 / 0.5` |
 | `llm` | `max_tokens` | Tokens max par reponse LLM | `16384` |
 | `llm` | `max_tokens_outreach` | Tokens max pour l'outreach (sorties courtes) | `4096` |
@@ -323,6 +324,9 @@ URL + contenu (plugin ou CLI)
   │
   ├─ Fetch fallback (si contenu < 200 chars)
   │
+  ├─ Garde hors-offre (appel court, 6000 premiers caracteres)
+  │    └─ page qui n'est pas une offre → statut `not_an_offer`, fin du run
+  │
   ├─ [parallele]
   │    ├─ Analyse offre (Claude + docs perso) → AnalysisResult
   │    └─ Capture PDF (Playwright, best-effort)
@@ -343,6 +347,8 @@ URL + contenu (plugin ou CLI)
        ├─ {slug}.pdf           (si capture reussie)
        └─ 02_Companies/{entreprise}.md (si nouvelle)
 ```
+
+La garde utilise le prompt `extraction`, le modele `llm.models.extraction` (repli sur `default`) et la temperature `extraction`. Une page rejetee ne declenche ni analyse, ni recherche entreprise, ni generation, ni ecriture dans le vault.
 
 ## Caches
 

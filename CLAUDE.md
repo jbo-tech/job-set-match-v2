@@ -14,10 +14,11 @@ cp config.example.yaml ~/.config/jobset-match/config.yaml   # config métier (ou
 uv run python -m app.main --serve [--reload] # dev server (host/port depuis config.yaml)
 uv run uvicorn app.main:app --reload --port 8010  # echappatoire : port force, config ignoree
 ./install.sh                                 # setup complet (idempotent)
-uv run pytest                                # tests (372 tests)
+uv run pytest                                # tests (377 tests)
 uv run python -m app.main <URL> [fichier] [--refresh] [--generate] [--temperature 0.5]  # mode CLI
 uv run python -m app.main generate "<slug>"  # lettre + outreach depuis l'analyse persistée (sans réanalyse)
 uv run python scripts/runs_report.py         # agrège runs.jsonl (latence, coût, verbatim)
+uv run python scripts/measure_company_context.py --out <dir> [--letters slug1,slug2]  # lot 2 : analyse sans/avec fiche entreprise (appels LLM payants)
 uv run playwright install chromium           # setup Playwright (si bundle dispo ; sinon fallback chromium système)
 ./plugin/sign.sh                             # signe l'extension (unlisted AMO ; WEB_EXT_API_KEY/SECRET requis)
 ```
@@ -55,12 +56,12 @@ app/               # backend FastAPI + logique metier
   middleware/       # auth token
   prompts/         # graine des prompts LLM ; source de verite au runtime :
                    # les fichiers du vault declares dans vault.prompts
-  services/        # offer_analyzer, company_analyzer, cover_letter, outreach_generator,
+  services/        # offer_analyzer, offer_extractor, company_analyzer, cover_letter, outreach_generator,
                    # content_fetcher, document_loader, obsidian_writer, brave_search,
                    # prompt_loader
   utils/           # dedup, paths (vault_slug + ensure_within), token_logger, pricing,
                    # run_log (durées par étape → runs.jsonl), verbatim (check déterministe)
-scripts/           # runs_report.py — agrégation du journal de run
+scripts/           # runs_report.py (agrégation du journal de run), measure_company_context.py (mesure du lot 2)
 plugin/            # extension Firefox (manifest.json, extract.js, popup, service_worker)
 tests/             # pytest + pytest-asyncio
 config.yaml        # config métier unique (vault + LLM + serveur)

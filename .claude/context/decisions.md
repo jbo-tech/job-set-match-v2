@@ -325,3 +325,15 @@ Décisions techniques et leur contexte. Ajoutés via `/retro`.
 **Décision** : le journal porte `action`, et `runs_report.py` compte à part les lignes `generate`. Une ligne sans `action` est une analyse.
 **Contexte** : ces lignes n'ont ni scores ni étapes d'analyse ; les mêler aux analyses fausserait la mesure de la porte.
 **Date** : 2026-11-24
+
+### Lot 2 : la fiche entreprise n'entre pas dans l'analyse
+**Décision** : la fiche reste un contexte de génération (lettre, outreach) et de préparation d'entretien. L'analyse de l'offre ne la reçoit pas, et l'extraction légère garde son seul rôle de garde hors-offre.
+**Contexte** : sur 23 offres, la fiche fait basculer 7 décisions, dont 6 de NO-GO vers GO, deux qui contredisent le verdict humain du carnet. Les GO se justifient par « candidater pour tester » malgré une chance sous le seuil, et la note moyenne monte de 2,0. Le gain d'explication (Keyrus) ne change pas la décision. Le critère 1 n'est pas tenu.
+**Alternatives considérées** : adopter l'injection (écartée : elle dégrade la porte) ; ajouter une passe pour séparer le bruit de la fiche du signal (écartée : coût et complexité sans gain démontré).
+**Date** : 2026-11-25
+
+### Garde hors-offre : appel court avant l'analyse
+**Décision** : un appel LLM court lit les 6000 premiers caractères de la page, sans documents personnels, avec le modèle `default` par défaut (clé `llm.models.extraction`), et renvoie si la page est une offre. Sinon le run s'arrête au statut `not_an_offer`.
+**Contexte** : le cas Tekkit (un article de veille analysé comme une offre, avec recherche entreprise et génération) coûtait un run complet pour rien.
+**Alternatives considérées** : réutiliser le modèle d'analyse (écarté : plus cher pour une tâche de tri) ; laisser le modèle d'analyse noter 1/1/1/1 comme en octobre (écarté : l'analyse, la recherche entreprise et la génération se déclenchent quand même).
+**Date** : 2026-11-25
