@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
-from typing import Any, Literal
+from datetime import date, datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -217,6 +219,131 @@ class OutreachResult(BaseModel):
     accroche_linkedin: str = ""
     email_introduction: EmailIntroduction = Field(default_factory=EmailIntroduction)
     suggestions_cv: CvSuggestions = Field(default_factory=CvSuggestions)
+
+
+# =============================================================================
+# Dossier de candidature (schémas v2) — voir docs/proposition-structure.md §6, §9
+# =============================================================================
+
+
+def _check_uuid(value: str) -> str:
+    """Refuse une chaîne qui n'est pas un UUID (la chaîne d'origine est conservée)."""
+    UUID(value)
+    return value
+
+
+UUIDStr = Annotated[str, AfterValidator(_check_uuid)]
+
+
+def _reject_unknown_in(data: Any, field: str, validated: BaseModel) -> None:
+    """Lève ValueError si `data[field]` contient une clé absente du modèle validé."""
+    if isinstance(data, dict) and isinstance(data.get(field), dict):
+        known = validated.model_dump(mode="json")
+        unknown = _unknown_keys(data[field], known, field)
+        if unknown:
+            raise ValueError(f"Clés inconnues dans {field} : {unknown}")
+
+
+class PersistedAnalysisV2(BaseModel):
+    """Analyse persistée du dossier (`annexes/analyses/{analysis_id}.json`).
+
+    Comme `PersistedAnalysis` (v1, mise en page à plat, inchangée), avec les
+    identifiants de rattachement au dossier. Toute clé inconnue est refusée,
+    y compris dans `analysis`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[2] = 2
+    application_id: str
+    analysis_id: str
+    company_revision_id: str | None = None
+    slug: str
+    url: str
+    analyzed_at: date
+    prompt_version: str | None = None
+    docs_version: str | None = None
+    analysis: AnalysisResult
+    offer_content: str
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _reject_unknown_nested_keys(
+        cls, data: Any, handler: ModelWrapValidatorHandler["PersistedAnalysisV2"]
+    ) -> "PersistedAnalysisV2":
+        """Étend `extra="forbid"` à `analysis` (même mécanisme que la v1)."""
+        model = handler(data)
+        _reject_unknown_in(data, "analysis", model.analysis)
+        return model
+
+
+class PersistedGeneration(BaseModel):
+    """Génération persistée (`annexes/documents/{generation_id}.json`, §9.2).
+
+    Source des sorties générées et de leur provenance. Toute clé inconnue est
+    refusée, y compris dans `outreach` (le modèle `OutreachResult` reste
+    permissif pour parser la sortie du LLM).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    generation_id: str
+    application_id: str
+    analysis_id: str
+    company_revision_id: str | None = None
+    letter: str | None = None
+    outreach: OutreachResult | None = None
+    prompt_versions: dict[str, str] = Field(default_factory=dict)
+    docs_version: str | None = None
+    generated_at: datetime
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _reject_unknown_nested_keys(
+        cls, data: Any, handler: ModelWrapValidatorHandler["PersistedGeneration"]
+    ) -> "PersistedGeneration":
+        """Étend `extra="forbid"` à `outreach` (même mécanisme que l'analyse)."""
+        model = handler(data)
+        if model.outreach is not None:
+            _reject_unknown_in(data, "outreach", model.outreach)
+        return model
+
+
+class ApplicationNote(BaseModel):
+    """Frontmatter de `{slug} - Candidature.md` (§6), note canonique du suivi.
+
+    Une clé inconnue est refusée : une faute de frappe dans Obsidian doit
+    échouer bruyamment. Exception : les propriétés natives d'Obsidian `tags`,
+    `aliases` et `cssclasses`, que l'application ne gère pas mais préserve.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["candidature"] = "candidature"
+    schema_version: Literal[1] = 1
+    application_id: UUIDStr
+    entreprise: str
+    poste: str
+    source_url: str
+    decision_humaine: Literal["undecided", "apply", "skip"] = "undecided"
+    status: Literal[
+        "to_review", "to_prepare", "ready", "sent", "interview", "closed"
+    ] = "to_review"
+    decision_modele: bool
+    score_chance: float | None = None
+    current_analysis_id: str
+    current_generation_id: str | None = None
+    company_revision_id: str | None = None
+    context_outdated: bool = False
+    analysis_completeness: Literal["complete", "partial"]
+    next_action_at: date | None = None
+    sent_at: date | None = None
+    closed_reason: Literal["rejected", "offer", "withdrawn", "no_response"] | None = None
+    # Propriétés natives d'Obsidian, seules clés hors schéma tolérées.
+    tags: list[str] | None = None
+    aliases: list[str] | None = None
+    cssclasses: list[str] | None = None
 
 
 # =============================================================================
