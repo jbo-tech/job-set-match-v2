@@ -129,15 +129,17 @@ identique. La fiche injectée est en outre une synthèse forcée dans 23 cas sur
 
 La prémisse antérieure (six divergences connues entre la décision du modèle et la
 décision attendue) est retirée. Ces divergences venaient de l'avis de l'assistant,
-pas d'un verdict humain consigné : le carnet de verdicts (hors du dépôt) sert d'étalon sur le lot d'octobre. Le lot 2 ne cherche donc pas à corriger des décisions, mais à
-vérifier que la fiche n'en dégrade aucune et qu'elle éclaire mieux le contexte.
+pas d'un verdict humain consigné : le carnet de verdicts (hors du dépôt) sert
+d'étalon sur le lot d'octobre. Le lot 2 ne cherche donc pas à corriger des
+décisions, mais à vérifier que la fiche n'en dégrade aucune et qu'elle éclaire mieux le contexte.
 
 **Critère de réussite :**
 
-1. aucune décision ne bascule contre le verdict humain consigné dans
-   `docs/test-protocol.md` ;
-2. une lecture ciblée vérifie que l'analyse explique mieux le contexte, notamment
-   le mode de livraison au forfait sur une offre dont le contexte était peu explicité, et la sévérité d'une note ;
+1. aucune décision ne bascule contre le verdict humain consigné dans le carnet
+   (hors du dépôt) ;
+2. une lecture ciblée vérifie que l'analyse explique mieux le contexte sur deux
+   offres dont le contexte était peu explicité aujourd'hui (mode de livraison,
+   sévérité de la note) ;
 3. une lecture des lettres produites avec et sans fiche pour ces deux offres.
 
 **Méthode.** Deux bras relancés maintenant, dans des conditions identiques : sans
@@ -163,7 +165,8 @@ Keyrus : le contexte (modèle de staffing, turnover, marge, pas de périmètre
 propre) est mieux expliqué avec la fiche, mais les deux bras disent NO-GO.
 CarbonFarm passe GO avec la fiche, à 5,5/10. Les lettres avec et sans fiche
 diffèrent peu. Chaque bras n'a eu qu'une passe : la passe sans fiche contredit
-déjà octobre sur Keyrus et EFFIA, et le changement des documents du vault (passage archivé retiré) a aussi joué entre octobre et
+déjà octobre sur Keyrus et EFFIA, et le changement des documents du
+vault (passage archivé retiré) a aussi joué entre octobre et
 aujourd'hui.
 
 Le critère 1 n'est pas tenu. La fiche reste un contexte de génération et de
@@ -876,7 +879,7 @@ HTML de la page affichée et que le backend le rende en PDF. Aucune décision pr
 |---|---|
 | Référence du lot 2 | Le lot d'octobre (`prompt_version 3f2cb3b3`, `docs_version 7f500522`) |
 | Prompts | Aucun ajustement avant la mesure du lot 2 ; les retouches de fond du prompt d'analyse viennent après |
-| Ordre | Lot 1, puis la colonne de verdicts du carnet du carnet, puis le lot 2 |
+| Ordre | Lot 1, puis la colonne de verdicts du carnet, puis le lot 2 |
 | Parallélisme | Hors lot 2, les autres lots peuvent avancer en parallèle, sous réserve des conflits de fichiers (lots 3 et 4 après le lot 1) et sans régénérer les fiches entreprise avant le lot 2 |
 | Noms de fichiers | Confirmé : préfixés par le slug |
 | Lot 1, contexte entreprise | Les générateurs reçoivent aussi la fiche déjà présente dans le vault (aujourd'hui `company_report` vaut `None` quand la fiche existe, `app/pipeline.py`) |

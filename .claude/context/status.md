@@ -43,7 +43,7 @@ Outil personnel de recherche d'emploi : capture d'offre depuis Firefox → analy
   - **Délégation indisponible** : `~/.claude/scripts/delegate.sh` échoue au chargement de sa config (`ModuleNotFoundError: No module named 'yaml'` sous `python3`). Le correctif plugin a été fait directement.
 - Blocked: délégation (PyYAML absent du `python3` système).
 - Done (2026-11-23, après la rétro) : **plugin signé** par l'utilisateur, version 0.1.2 en canal unlisted (`plugin/web-ext-artifacts/`). `.amo-upload-uuid`, fichier de reprise de `web-ext`, ajouté au `.gitignore`.
-- Next: **nouvelle session, lot 1** de `docs/proposition-structure.md`. Avant : réparer la délégation (`python3 -m pip install --user pyyaml`, ou faire lancer la config par `uv`). Côté vault, hors projet : retirer le passage archivé du document envoyé, lever l'ambiguïté d'un champ de durée, remplir la colonne de verdicts du carnet du carnet (elle sert d'étalon au lot 2).
+- Next: **nouvelle session, lot 1** de `docs/proposition-structure.md`. Avant : réparer la délégation (`python3 -m pip install --user pyyaml`, ou faire lancer la config par `uv`). Côté vault, hors projet : retirer le passage archivé du document envoyé, lever l'ambiguïté d'un champ de durée, remplir la colonne de verdicts du carnet (elle sert d'étalon au lot 2).
 
 
 ### 2026-10-21
