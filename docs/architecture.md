@@ -1,5 +1,5 @@
 ---
-generated_from_commit: 961f127
+generated_from_commit: 3ef14ab
 generated_on: 2026-11-25
 ---
 

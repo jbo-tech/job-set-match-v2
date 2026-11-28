@@ -4,7 +4,7 @@
 > l'intention enregistrée (`.claude/context/decisions.md`). Carte pédagogique :
 > [architecture.md](./architecture.md). Install/usage : [README](../README.md).
 > Protocole de vérification manuelle et baseline : [test-protocol.md](./test-protocol.md).
-> Généré depuis le commit `961f127` (2026-11-25).
+> Généré depuis le commit `3ef14ab` (2026-11-25).
 
 ## Drift — à arbitrer
 
@@ -97,7 +97,7 @@ chiffres : [test-protocol.md](./test-protocol.md).
 **Docs en place** — les quatre fichiers de `docs/` gagnent leur place, avec les
 réserves de D25 et D26 :
 - `architecture.md` (carte) et ce référentiel : **possédés** par `/document`,
-  régénérés en place, stamp `961f127`.
+  régénérés en place, stamp `3ef14ab`.
 - `proposition-structure.md` : **complémentaire**, cycle de vie distinct. C'est
   un plan arbitré, pas une description du code ; il doit se replier dans
   `.claude/context/decisions.md` lot par lot, puis disparaître. Seule référence
